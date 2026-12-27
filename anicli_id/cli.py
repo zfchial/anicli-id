@@ -5,6 +5,7 @@ Mendukung multi-source (Otakudesu, Anoboy) dan auto-play next episode!
 
 import sys
 import re
+from rich import box
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
@@ -29,10 +30,13 @@ from .updater import run_update
 
 console = Console()
 
-BANNER = "[bold magenta]ANICLI-ID[/bold magenta] [dim]v0.4.1[/dim]"
+BANNER_ART = (
+    "[bold magenta] ▄▀█ █▄ █ █ █▀▀ █   █   █ █▀▄[/bold magenta]\n"
+    "[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v0.4.1[/dim]"
+)
 
 SOURCE_COLORS = {
-    "otakudesu": "blue",
+    "otakudesu": "bright_blue",
     "anoboy": "green",
     "samehadaku": "yellow",
     "muse_indonesia": "red",
@@ -40,120 +44,153 @@ SOURCE_COLORS = {
 
 
 def print_banner():
-    console.print(Panel(BANNER, subtitle="Nonton anime dari terminal", border_style="magenta", padding=(0, 2)))
+    tools = list_available_players()
+    cfg = load_config()
+    mpv_badge = "[green]● mpv[/green]" if tools["mpv"] else "[red]○ mpv[/red]"
+    yt_badge = "[green]● yt-dlp[/green]" if tools["yt-dlp"] else "[yellow]○ yt-dlp[/yellow]"
+    src_badge = f"[cyan]{cfg.get('default_source', 'otakudesu')}[/cyan]"
+    qual_badge = f"[magenta]{cfg.get('default_quality', '720p')}[/magenta]"
+
+    status_line = f"  {mpv_badge}   {yt_badge}   [dim]│[/dim]  Sumber: {src_badge}   Kualitas: {qual_badge}"
+    body = f"{BANNER_ART}\n\n{status_line}"
+    console.print()
+    console.print(
+        Panel(
+            body,
+            subtitle="[dim]Nonton Anime Sub Indo dari Terminal[/dim]",
+            subtitle_align="right",
+            box=box.ROUNDED,
+            border_style="bright_black",
+            padding=(0, 2),
+        )
+    )
 
 
 def print_system_info():
-    tools = list_available_players()
-    table = Table(box=None, show_header=False, padding=(0, 1))
-    table.add_column("Label", style="cyan")
-    table.add_column("Value")
-    table.add_row("Sumber", ", ".join(s["name"] for s in list_sources()))
-    table.add_row("Player", "[green]mpv siap[/green]" if tools["mpv"] else "[red]mpv tidak ditemukan[/red]")
-    table.add_row("YouTube", "[green]yt-dlp siap[/green]" if tools["yt-dlp"] else "[yellow]yt-dlp tidak ditemukan[/yellow]")
-    console.print(Panel(table, title="Status", border_style="dim", padding=(0, 1)))
+    """Status sudah terintegrasi di print_banner()."""
+    return
 
 
 def print_search_results(results: list[dict], title: str | None = None):
     if not results:
-        console.print("\n[yellow]  Tidak ditemukan hasil pencarian.[/yellow]")
-        console.print("[dim]Coba gunakan kata kunci lain atau cek ejaan.[/dim]\n")
+        console.print(
+            Panel(
+                "[yellow]Tidak ditemukan hasil pencarian.[/yellow]\n"
+                "[dim]Coba gunakan kata kunci lain atau cek ejaan.[/dim]",
+                box=box.ROUNDED,
+                border_style="yellow",
+                padding=(0, 2),
+            )
+        )
         return
 
     table = Table(
-        title=title or f"Hasil Pencarian · {len(results)} hasil",
-        title_style="bold cyan",
+        title=f"[bold cyan]▸[/bold cyan] {title or f'Hasil Pencarian · {len(results)} hasil'}",
+        title_justify="left",
+        title_style="bold white",
+        box=box.ROUNDED,
         show_header=True,
-        header_style="bold magenta",
-        border_style="blue",
+        header_style="bold cyan",
+        border_style="bright_black",
         pad_edge=True,
+        padding=(0, 1),
     )
-    table.add_column("#", style="dim", width=4, justify="center")
-    table.add_column("Judul Anime", style="bold cyan", min_width=36, overflow="ellipsis")
+    table.add_column("#", style="bold dim", width=4, justify="right")
+    table.add_column("Judul Anime", style="bold white", min_width=36, overflow="ellipsis")
     table.add_column("Sumber", justify="center", min_width=12)
     table.add_column("Info", style="green", justify="center", overflow="ellipsis")
 
     for i, anime in enumerate(results, 1):
-        title = anime["title"]
-        title = re.sub(r'\s*Subtitle\s*Indonesia', '', title, flags=re.IGNORECASE).strip()
-        
+        clean_title = re.sub(r'\s*Subtitle\s*Indonesia', '', anime["title"], flags=re.IGNORECASE).strip()
+
         source_id = anime.get("source", "?")
         color = SOURCE_COLORS.get(source_id, "cyan")
         source_display = f"[{color}]{source_id.upper()}[/{color}]"
-        
+
         table.add_row(
             str(i),
-            title,
+            clean_title,
             source_display,
             anime.get("status") or anime.get("rating") or "-",
         )
 
+    console.print()
     console.print(table)
 
 
 def print_episode_list(episodes: list[dict], anime_title: str = ""):
     if not episodes:
-        console.print("\n[yellow]  Tidak ada episode ditemukan.[/yellow]\n")
+        console.print("\n[yellow]Tidak ada episode ditemukan.[/yellow]\n")
         return
 
     ep_numbers = [ep["episode_num"] for ep in episodes]
     total = len(episodes)
-    
+
     table = Table(
-        title=f"Episode · {anime_title[:40]} · {total} tersedia",
-        title_style="bold green",
+        title=f"[bold green]▸[/bold green] Episode · {anime_title[:42]} [dim]({total} tersedia)[/dim]",
+        title_justify="left",
+        title_style="bold white",
+        box=box.ROUNDED,
         show_header=True,
         header_style="bold green",
-        border_style="green",
+        border_style="bright_black",
+        padding=(0, 1),
     )
-    table.add_column("#", style="dim", width=5, justify="center")
-    table.add_column("Episode", style="bold", justify="center")
-    table.add_column("Judul", style="cyan")
+    table.add_column("#", style="bold dim", width=4, justify="right")
+    table.add_column("Episode", style="bold white", justify="left", min_width=14)
+    table.add_column("Judul", style="cyan", overflow="ellipsis")
 
     for i, ep in enumerate(episodes, 1):
-        title = ep["title"]
-        title = re.sub(r'\s*Subtitle\s*Indonesia', '', title, flags=re.IGNORECASE).strip()
-        
+        clean_title = re.sub(r'\s*Subtitle\s*Indonesia', '', ep["title"], flags=re.IGNORECASE).strip()
+
         ep_str = f"Episode {ep['episode_num']}"
         if ep == episodes[-1]:
-            ep_str += " [bold green][/]"
-        
-        table.add_row(str(i), ep_str, title[:60])
+            ep_str += " [bold green]NEW[/bold green]"
 
+        table.add_row(str(i), ep_str, clean_title[:62])
+
+    console.print()
     console.print(table)
-    console.print(f"[dim]Rentang episode: {ep_numbers[0]}–{ep_numbers[-1]} · pilih nomor episode[/dim]")
+    console.print(f"[dim]  Rentang episode: Ep {ep_numbers[0]}–{ep_numbers[-1]}[/dim]")
 
 
 def print_video_options(videos: list[dict]):
     if not videos:
-        console.print("\n[red] Tidak ada link video tersedia.[/red]\n")
+        console.print("\n[red]Tidak ada link video tersedia.[/red]\n")
         return
 
     table = Table(
-        title=f"Sumber Video · {len(videos)} pilihan",
-        title_style="bold yellow",
+        title=f"[bold yellow]▸[/bold yellow] Sumber Video [dim]({len(videos)} pilihan)[/dim]",
+        title_justify="left",
+        title_style="bold white",
+        box=box.ROUNDED,
         show_header=True,
         header_style="bold yellow",
-        border_style="yellow",
+        border_style="bright_black",
+        padding=(0, 1),
     )
-    table.add_column("#", style="dim", width=4, justify="center")
-    table.add_column("Type / Kualitas", style="bold", min_width=22)
-    table.add_column("Mirror / Sumber", style="cyan", min_width=16)
+    table.add_column("#", style="bold dim", width=4, justify="right")
+    table.add_column("Kualitas", style="bold", min_width=12)
+    table.add_column("Tipe", justify="center", min_width=8)
+    table.add_column("Mirror", style="cyan", min_width=16)
 
     for i, vid in enumerate(videos, 1):
         quality = vid.get("quality", "unknown")
         mirror = vid.get("mirror_name", vid.get("source", "unknown"))
-        
+        is_direct = vid.get("source") == "direct_stream"
+        type_badge = "[green]DIRECT[/green]" if is_direct else "[dim]EMBED[/dim]"
+
         if "STREAM" in quality.upper():
-            quality = f"[bold green] {quality}[/bold green]"
+            quality = f"[bold green]{quality}[/bold green]"
             mirror = f"[bold green]{mirror}[/bold green]"
         elif "360" in quality:
             quality = f"[dim]{quality}[/dim]"
-        elif "1080" in quality:
-            quality = f"[bold]{quality}[/bold]"
-        
-        table.add_row(str(i), quality, mirror[:20])
+        elif "1080" in quality or "720" in quality:
+            quality = f"[bold white]{quality}[/bold white]"
 
+        table.add_row(str(i), quality, type_badge, mirror[:22])
+
+    console.print()
     console.print(table)
 
 
@@ -250,14 +287,17 @@ def print_history(history: list[dict]):
         return
 
     table = Table(
-        title=f"Riwayat Tontonan · {len(history)} anime",
-        title_style="bold cyan",
+        title=f"[bold cyan]▸[/bold cyan] Riwayat Tontonan [dim]({len(history)} anime)[/dim]",
+        title_justify="left",
+        title_style="bold white",
+        box=box.ROUNDED,
         show_header=True,
-        header_style="bold magenta",
-        border_style="cyan",
+        header_style="bold cyan",
+        border_style="bright_black",
+        padding=(0, 1),
     )
-    table.add_column("#", style="dim", width=4, justify="center")
-    table.add_column("Judul Anime", style="bold cyan", min_width=34, overflow="ellipsis")
+    table.add_column("#", style="bold dim", width=4, justify="right")
+    table.add_column("Judul Anime", style="bold white", min_width=34, overflow="ellipsis")
     table.add_column("Terakhir", style="green", justify="center")
     table.add_column("Sumber", justify="center", min_width=12)
 
@@ -285,11 +325,14 @@ def print_genre_list(genres: list[dict]):
     cols = 3
     rows = (len(genres) + cols - 1) // cols
     table = Table(
-        title=f"Daftar Genre · {len(genres)} tersedia",
-        title_style="bold cyan",
+        title=f"[bold cyan]▸[/bold cyan] Daftar Genre [dim]({len(genres)} tersedia)[/dim]",
+        title_justify="left",
+        title_style="bold white",
+        box=box.ROUNDED,
         show_header=False,
-        border_style="blue",
+        border_style="bright_black",
         pad_edge=True,
+        padding=(0, 1),
     )
     for _ in range(cols):
         table.add_column(min_width=20)
@@ -408,16 +451,22 @@ def flow_settings():
     cfg = load_config()
     available_sources = [s["id"] for s in list_sources()] + ["all"]
     while True:
-        auto_str = "[green]ON[/green]" if cfg.get("auto_play_best", True) else "[yellow]OFF[/yellow]"
+        auto_str = "[green]● ON[/green]" if cfg.get("auto_play_best", True) else "[yellow]○ OFF[/yellow]"
         qual_str = f"[cyan]{cfg.get('default_quality', '720p')}[/cyan]"
         src_val = cfg.get("default_source", "otakudesu")
-        src_str = f"[blue]{src_val}[/blue]"
-        console.print("\n[bold cyan]Pengaturan[/bold cyan]")
-        console.print(f"  [cyan]1[/cyan] Auto-play kualitas terbaik (langsung putar tanpa tanya mirror): {auto_str}")
-        console.print(f"  [cyan]2[/cyan] Kualitas default: {qual_str}")
-        console.print(f"  [cyan]3[/cyan] Sumber default: {src_str}")
-        console.print("  [dim]0[/dim] Kembali ke Menu Utama")
+        src_str = f"[bright_blue]{src_val}[/bright_blue]"
+
+        grid = Table(box=None, show_header=False, padding=(0, 1))
+        grid.add_column(width=5, justify="center")
+        grid.add_column(min_width=36)
+        grid.add_column(justify="right")
+        grid.add_row("[bold cyan][1][/bold cyan]", "Auto-play kualitas terbaik", auto_str)
+        grid.add_row("[bold cyan][2][/bold cyan]", "Kualitas default", qual_str)
+        grid.add_row("[bold cyan][3][/bold cyan]", "Sumber default", src_str)
+        grid.add_row("[dim][0][/dim]", "[dim]Kembali ke Menu Utama[/dim]", "")
+
         console.print()
+        console.print(Panel(grid, title="[bold white]Pengaturan[/bold white]", box=box.ROUNDED, border_style="bright_black", padding=(0, 1)))
 
         choice = Prompt.ask("Pilihan", choices=["1", "2", "3", "0"], default="0")
         if choice == "1":
@@ -557,25 +606,41 @@ def flow_search_and_play():
         qual_label = cfg.get("default_quality", "720p")
         default_source = cfg.get("default_source", "otakudesu")
 
-        console.print("\n[bold cyan]Menu Utama[/bold cyan]")
-        console.print(f"  [cyan]1[/cyan] [bold]Cari judul anime[/bold] [dim](default: {default_source})[/dim]")
-        console.print("  [green]2[/green] [bold]Browse Ongoing / Rilisan Terbaru[/bold]")
-        console.print("  [blue]3[/blue] [bold]Cari Anime berdasarkan Genre[/bold]")
+        menu = Table(box=None, show_header=False, padding=(0, 1))
+        menu.add_column(width=5, justify="center")
+        menu.add_column(min_width=28)
+        menu.add_column(style="dim")
+
+        menu.add_row("[bold cyan][1][/bold cyan]", "[bold white]Cari judul anime[/bold white]", f"default: {default_source}")
+        menu.add_row("[bold green][2][/bold green]", "[bold white]Browse Ongoing[/bold white]", "rilisan terbaru")
+        menu.add_row("[bold bright_blue][3][/bold bright_blue]", "[bold white]Browse Genre[/bold white]", "action, fantasy, dll.")
         if history:
             last = history[0]
-            console.print(
-                f"  [yellow]4[/yellow] [bold]Lanjut Nonton[/bold] "
-                f"[dim]({last['title'][:32]} · Ep {last.get('last_episode', '?')})[/dim]"
+            menu.add_row(
+                "[bold yellow][4][/bold yellow]",
+                "[bold white]Lanjut Nonton[/bold white]",
+                f"{last['title'][:30]} · Ep {last.get('last_episode', '?')}",
             )
         else:
-            console.print("  [yellow]4[/yellow] [bold]Lanjut Nonton[/bold] [dim](belum ada riwayat)[/dim]")
-        console.print(
-            f"  [magenta]5[/magenta] [bold]Pengaturan[/bold] "
-            f"[dim](Auto-play: {auto_label} · {qual_label} · {default_source})[/dim]"
+            menu.add_row("[bold yellow][4][/bold yellow]", "[bold white]Lanjut Nonton[/bold white]", "belum ada riwayat")
+        menu.add_row(
+            "[bold magenta][5][/bold magenta]",
+            "[bold white]Pengaturan[/bold white]",
+            f"Auto-play {auto_label} · {qual_label} · {default_source}",
         )
-        console.print("  [dim]u[/dim] Update anicli-id")
-        console.print("  [dim]0[/dim] Keluar")
+        menu.add_row("[dim][u][/dim]", "Update anicli-id", "ambil versi terbaru")
+        menu.add_row("[dim][0][/dim]", "[dim]Keluar[/dim]", "")
+
         console.print()
+        console.print(
+            Panel(
+                menu,
+                title="[bold white]Menu Utama[/bold white]",
+                box=box.ROUNDED,
+                border_style="bright_black",
+                padding=(0, 1),
+            )
+        )
 
         menu_choice = Prompt.ask(
             "Pilihan",
@@ -733,28 +798,47 @@ def _prompt_post_episode_nav(
     next_ep = episodes[ep_index + 1] if ep_index is not None and ep_index + 1 < len(episodes) else None
     prev_ep = episodes[ep_index - 1] if ep_index is not None and ep_index > 0 else None
 
-    console.print("\n[bold cyan]Navigasi Episode[/bold cyan]")
+    items = []
     choices = []
     if next_ep:
-        console.print(f"  [green]n[/green] Next episode (Ep {next_ep['episode_num']})")
+        items.append(f"[bold green][n][/bold green] Next (Ep {next_ep['episode_num']})")
         choices.append("n")
     if prev_ep:
-        console.print(f"  [yellow]p[/yellow] Prev episode (Ep {prev_ep['episode_num']})")
+        items.append(f"[bold yellow][p][/bold yellow] Prev (Ep {prev_ep['episode_num']})")
         choices.append("p")
     if current_ep:
-        console.print(f"  [blue]m[/blue] Ganti mirror / kualitas (Ep {current_ep['episode_num']})")
-        console.print(f"  [blue]d[/blue] Download Ep {current_ep['episode_num']}")
+        items.append(f"[bold cyan][m][/bold cyan] Ganti mirror (Ep {current_ep['episode_num']})")
+        items.append(f"[bold bright_blue][d][/bold bright_blue] Download Ep {current_ep['episode_num']}")
         choices.extend(["m", "d"])
-    console.print("  [cyan]e[/cyan] Pilih episode lain / Marathon")
+    items.append("[bold white][e][/bold white] Pilih episode / Marathon")
     choices.append("e")
     if allow_change_anime:
-        console.print("  [magenta]a[/magenta] Ganti anime")
+        items.append("[bold magenta][a][/bold magenta] Ganti anime")
         choices.append("a")
     if allow_main_menu:
-        console.print("  [dim]0[/dim] Kembali ke Menu Utama")
+        items.append("[dim][0][/dim] Menu Utama")
         choices.append("0")
-    console.print("  [dim]q[/dim] Keluar")
+    items.append("[dim][q][/dim] Keluar")
     choices.append("q")
+
+    nav_grid = Table(box=None, show_header=False, padding=(0, 2))
+    nav_grid.add_column(min_width=28)
+    nav_grid.add_column(min_width=28)
+    for i in range(0, len(items), 2):
+        left = items[i]
+        right = items[i + 1] if i + 1 < len(items) else ""
+        nav_grid.add_row(left, right)
+
+    console.print()
+    console.print(
+        Panel(
+            nav_grid,
+            title="[bold white]Navigasi Episode[/bold white]",
+            box=box.ROUNDED,
+            border_style="bright_black",
+            padding=(0, 1),
+        )
+    )
 
     default_choice = "n" if next_ep else "e"
     nav = Prompt.ask("Lanjut", choices=choices, default=default_choice).lower()

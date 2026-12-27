@@ -8,9 +8,30 @@ import shutil
 import sys
 import os
 
+from rich import box
 from rich.console import Console
+from rich.panel import Panel
 
 console = Console()
+
+
+def _print_now_playing(title: str, quality: str, mode: str):
+    body = (
+        f"[bold white]{title}[/bold white]\n"
+        f"[dim]Kualitas:[/dim] [cyan]{quality}[/cyan]   "
+        f"[dim]Mode:[/dim] [magenta]{mode}[/magenta]   "
+        f"[dim]│  q: keluar · spasi: pause[/dim]"
+    )
+    console.print()
+    console.print(
+        Panel(
+            body,
+            title="[bold green]▶ Now Playing[/bold green]",
+            box=box.ROUNDED,
+            border_style="green",
+            padding=(0, 2),
+        )
+    )
 
 
 def check_mpv_installed() -> bool:
@@ -97,10 +118,7 @@ def _play_with_ytdlp(url: str, quality: str = "", title: str = "") -> bool:
         cmd.append("--referrer=https://otakudesu.host/")
     cmd.extend(["--", url])
 
-    print(f"\n  Memutar: {display_title}")
-    print(f"   Kualitas: {quality or 'auto'}")
-    print(f"   Mode: mpv + yt-dlp")
-    print("   Tekan 'q' untuk keluar, spasi untuk pause\n")
+    _print_now_playing(display_title, quality or "auto", "mpv + yt-dlp")
 
     try:
         process = subprocess.run(cmd)
@@ -129,10 +147,7 @@ def _play_direct(url: str, quality: str = "", title: str = "", audio_url: str = 
     if "otakudesu" in url or "desustream" in url:
         cmd[4:4] = ["--referrer=https://otakudesu.host/"]
 
-    print(f"\n  Memutar: {display_title}")
-    print(f"   Kualitas: {quality or 'default'}")
-    print(f"   Mode: Direct stream")
-    print("   Tekan 'q' untuk keluar, spasi untuk pause\n")
+    _print_now_playing(display_title, quality or "default", "Direct stream")
 
     try:
         process = subprocess.run(cmd)
