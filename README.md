@@ -6,12 +6,12 @@ CLI tool untuk streaming & download anime Sub Indo dari **Otakudesu** dan **Same
 
 ![Python](https://img.shields.io/badge/Python-3.9+-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Version](https://img.shields.io/badge/Version-0.4.0-orange.svg)
+![Version](https://img.shields.io/badge/Version-0.4.1-orange.svg)
 
 ## Fitur
 
-- Multi-source: Otakudesu + Samehadaku + Muse Indonesia
-- Browse **Ongoing / Rilisan Terbaru** langsung dari menu atau `anicli-id -o`
+- Multi-source: **Otakudesu (default)** + Samehadaku + Muse Indonesia
+- Browse **Ongoing / Rilisan Terbaru** (`anicli-id -o`) & **Browse berdasarkan Genre** (`anicli-id -g` / `anicli-id -g action`)
 - **Lanjut Nonton** (watch history otomatis tersimpan, `anicli-id -c`)
 - **Navigasi episode tanpa ulang** (`n` next, `p` prev, `m` ganti mirror, `d` download, `e` pilih episode lain, `a` ganti anime)
 - Auto-play kualitas default (bisa diatur di menu Pengaturan) + fallback `mpv + yt-dlp`
@@ -86,7 +86,7 @@ pip install -e .
 anicli-id
 ```
 
-Menu Utama: Cari judul · Browse Ongoing · Lanjut Nonton · Pengaturan · Update
+Menu Utama: Cari judul (default Otakudesu) · Browse Ongoing · Browse Genre · Lanjut Nonton · Pengaturan · Update
 
 ### Quick Mode
 
@@ -96,6 +96,8 @@ anicli-id "frieren" -e 10            # Play episode 10
 anicli-id "frieren" -d -e 10         # Download episode 10
 anicli-id "frieren" -d -e 5 -q 480p  # Download 480p
 anicli-id -o                         # Browse anime ongoing terbaru
+anicli-id -g                         # Browse anime berdasarkan genre
+anicli-id -g action                  # Langsung buka genre Action
 anicli-id -c                         # Lanjut nonton dari riwayat
 anicli-id --update                   # Update anicli-id ke versi terbaru
 ```
@@ -119,10 +121,11 @@ Setelah selesai menonton/download satu episode, kamu bisa langsung pindah tanpa 
 |------|--------|
 | `-e`, `--episode` | Nomor episode |
 | `-o`, `--ongoing` | Browse daftar anime ongoing terbaru |
+| `-g`, `--genre [GENRE]` | Browse anime berdasarkan genre (opsional: nama/slug genre) |
 | `-c`, `--continue` | Lanjut nonton dari riwayat tontonan |
 | `-d`, `--download` | Download mode |
 | `-q`, `--quality` | Kualitas: 360p / 480p / 720p / 1080p / best |
-| `-s`, `--source` | Source: otakudesu / samehadaku / muse_indonesia / all |
+| `-s`, `--source` | Source: otakudesu (default) / samehadaku / muse_indonesia / all |
 | `-m`, `--marathon` | Marathon mode (auto-play) |
 | `--update` | Update `anicli-id` ke versi terbaru |
 | `-v`, `--version` | Tampilkan versi |

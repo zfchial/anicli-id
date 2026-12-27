@@ -190,6 +190,110 @@ def get_ongoing_anime(limit: int = 20, page: int = 1) -> list[dict]:
     return results
 
 
+def get_genre_list() -> list[dict]:
+    """
+    Ambil daftar semua genre anime yang tersedia di Otakudesu.
+    Returns list of dict: {name, slug, url}
+    """
+    url = f"{BASE_URL}/genre-list/"
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        print(f"[ERROR] Gagal mengakses {url}: {e}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    genres = []
+    seen = set()
+
+    for a_tag in soup.select("ul.genres li a"):
+        name = a_tag.get_text(strip=True)
+        href = a_tag.get("href", "").strip()
+        if not name or not href:
+            continue
+        full_url = href if href.startswith("http") else f"{BASE_URL}{href if href.startswith('/') else '/' + href}"
+        slug = full_url.rstrip("/").split("/")[-1]
+        if slug in seen:
+            continue
+        seen.add(slug)
+        genres.append({
+            "name": name,
+            "slug": slug,
+            "url": full_url,
+        })
+
+    return genres
+
+
+def get_anime_by_genre(genre_slug_or_url: str, limit: int = 20, page: int = 1) -> list[dict]:
+    """
+    Ambil daftar anime berdasarkan genre dari Otakudesu.
+    Returns list of dict: {title, url, genres, status, rating, image, source}
+    """
+    if genre_slug_or_url.startswith("http"):
+        base_genre_url = genre_slug_or_url.rstrip("/")
+    else:
+        slug = genre_slug_or_url.strip().lower().replace(" ", "-")
+        base_genre_url = f"{BASE_URL}/genres/{slug}"
+
+    url = f"{base_genre_url}/" if page <= 1 else f"{base_genre_url}/page/{page}/"
+
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        print(f"[ERROR] Gagal mengakses {url}: {e}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    results = []
+
+    for card in soup.select("div.col-anime"):
+        if len(results) >= limit:
+            break
+
+        try:
+            title_a = card.select_one("div.col-anime-title a")
+            if not title_a:
+                continue
+
+            title = title_a.get_text(strip=True)
+            href = title_a.get("href", "")
+            if not title or not href:
+                continue
+
+            eps_tag = card.select_one("div.col-anime-eps")
+            rating_tag = card.select_one("div.col-anime-rating")
+            eps_text = eps_tag.get_text(strip=True) if eps_tag else ""
+            rating_text = rating_tag.get_text(strip=True) if rating_tag else ""
+
+            status_parts = []
+            if rating_text:
+                status_parts.append(f"★ {rating_text}")
+            if eps_text and eps_text.lower() != "unknown eps":
+                status_parts.append(eps_text)
+            status = " · ".join(status_parts) if status_parts else (eps_text or "-")
+
+            genre_tags = [a.get_text(strip=True) for a in card.select("div.col-anime-genre a")]
+            img_tag = card.select_one("div.col-anime-cover img")
+            image = img_tag.get("src", "") if img_tag else ""
+
+            results.append({
+                "title": title,
+                "url": href,
+                "genres": ", ".join(genre_tags),
+                "status": status,
+                "rating": rating_text,
+                "image": image,
+                "source": "otakudesu",
+            })
+        except Exception:
+            continue
+
+    return results
+
+
 def get_episode_list(anime_url: str) -> list[dict]:
     """
     Ambil daftar episode dari halaman detail anime.

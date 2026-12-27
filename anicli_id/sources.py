@@ -47,7 +47,7 @@ def _search_source(source_id: str, source_info: dict, query: str, limit: int) ->
         return []
 
 
-def get_ongoing_all(source_id: str = "all", limit: int = 20) -> list[dict]:
+def get_ongoing_all(source_id: str = "otakudesu", limit: int = 20) -> list[dict]:
     """
     Ambil daftar anime ongoing dari source yang mendukung get_ongoing_anime().
     """
@@ -77,6 +77,46 @@ def get_ongoing_all(source_id: str = "all", limit: int = 20) -> list[dict]:
                 pass
 
     return all_results
+
+
+def get_genre_list(source_id: str = "otakudesu") -> list[dict]:
+    """
+    Ambil daftar genre dari source yang mendukung get_genre_list().
+    Default: otakudesu.
+    """
+    module = _get_module(source_id) if source_id != "all" else _get_module("otakudesu")
+    if not module or not hasattr(module, "get_genre_list"):
+        module = _get_module("otakudesu")
+    if module and hasattr(module, "get_genre_list"):
+        try:
+            return module.get_genre_list()
+        except Exception:
+            return []
+    return []
+
+
+def get_anime_by_genre(
+    genre_slug_or_url: str,
+    source_id: str = "otakudesu",
+    limit: int = 20,
+    page: int = 1,
+) -> list[dict]:
+    """
+    Ambil daftar anime berdasarkan genre dari source (default: otakudesu).
+    """
+    module = _get_module(source_id) if source_id != "all" else _get_module("otakudesu")
+    if not module or not hasattr(module, "get_anime_by_genre"):
+        module = _get_module("otakudesu")
+    if module and hasattr(module, "get_anime_by_genre"):
+        try:
+            results = module.get_anime_by_genre(genre_slug_or_url, limit=limit, page=page)
+            for r in results:
+                if "source" not in r or not r["source"]:
+                    r["source"] = "otakudesu"
+            return results
+        except Exception:
+            return []
+    return []
 
 
 def get_episode_list(source_id: str, anime_url: str) -> list[dict]:

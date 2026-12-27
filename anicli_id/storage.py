@@ -13,6 +13,7 @@ MAX_HISTORY = 20
 DEFAULT_CONFIG = {
     "default_quality": "720p",
     "auto_play_best": True,
+    "default_source": "otakudesu",
 }
 
 

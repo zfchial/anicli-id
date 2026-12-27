@@ -12,7 +12,15 @@ from rich.prompt import Prompt, IntPrompt, Confirm
 from rich.columns import Columns
 from rich.text import Text
 
-from .sources import search_all, get_ongoing_all, get_episode_list, get_video_urls, resolve_stream_url
+from .sources import (
+    search_all,
+    get_ongoing_all,
+    get_genre_list,
+    get_anime_by_genre,
+    get_episode_list,
+    get_video_urls,
+    resolve_stream_url,
+)
 from .scrapers import list_sources
 from .player import play_video, play_multiple, download_video, check_mpv_installed, list_available_players
 from .rpc import discord_rpc
@@ -21,7 +29,7 @@ from .updater import run_update
 
 console = Console()
 
-BANNER = "[bold magenta]ANICLI-ID[/bold magenta] [dim]v0.4.0[/dim]"
+BANNER = "[bold magenta]ANICLI-ID[/bold magenta] [dim]v0.4.1[/dim]"
 
 SOURCE_COLORS = {
     "otakudesu": "blue",
@@ -269,18 +277,149 @@ def print_history(history: list[dict]):
     console.print(table)
 
 
+def print_genre_list(genres: list[dict]):
+    if not genres:
+        console.print("\n[yellow]  Gagal mengambil daftar genre.[/yellow]\n")
+        return
+
+    cols = 3
+    rows = (len(genres) + cols - 1) // cols
+    table = Table(
+        title=f"Daftar Genre · {len(genres)} tersedia",
+        title_style="bold cyan",
+        show_header=False,
+        border_style="blue",
+        pad_edge=True,
+    )
+    for _ in range(cols):
+        table.add_column(min_width=20)
+
+    for r in range(rows):
+        row_cells = []
+        for c in range(cols):
+            idx = r + c * rows
+            if idx < len(genres):
+                g = genres[idx]
+                row_cells.append(f"[dim]{idx + 1:>2}.[/dim] [cyan]{g['name']}[/cyan]")
+            else:
+                row_cells.append("")
+        table.add_row(*row_cells)
+
+    console.print(table)
+
+
+def flow_genre(
+    genre_query: str | None = None,
+    source_id: str = "otakudesu",
+    standalone: bool = True,
+) -> str:
+    """
+    Browse anime berdasarkan genre (default: Otakudesu).
+    """
+    if standalone:
+        print_banner()
+        print_system_info()
+        if not check_mpv_installed():
+            console.print("\n[bold red]  mpv tidak terinstall![/bold red]")
+            console.print("[dim]Install: [cyan]sudo apt install mpv[/cyan][/dim]\n")
+            if not Confirm.ask("Lanjutkan tanpa mpv?"):
+                return "quit"
+
+    with console.status("[bold green] Mengambil daftar genre...[/bold green]"):
+        genres = get_genre_list(source_id=source_id)
+
+    if not genres:
+        console.print("\n[yellow]  Tidak bisa mengambil daftar genre.[/yellow]\n")
+        return "quit" if standalone else "menu"
+
+    if genre_query:
+        q = genre_query.strip().lower()
+        matched = next(
+            (g for g in genres if g["slug"].lower() == q or g["name"].lower() == q),
+            None,
+        ) or next((g for g in genres if q in g["name"].lower() or q in g["slug"].lower()), None)
+        if not matched:
+            console.print(f"[red] Genre '{genre_query}' tidak ditemukan.[/red]")
+            print_genre_list(genres)
+            return "quit" if standalone else "menu"
+
+        with console.status(f"[bold green] Mengambil anime genre {matched['name']}...[/bold green]"):
+            results = get_anime_by_genre(matched["url"], source_id=source_id, limit=20)
+        if not results:
+            console.print(f"\n[yellow]  Tidak ada anime ditemukan untuk genre {matched['name']}.[/yellow]\n")
+            return "quit" if standalone else "menu"
+        return _flow_select_anime_and_play(
+            results,
+            table_title=f"Genre: {matched['name']} · {len(results)} anime",
+            allow_main_menu=not standalone,
+        )
+
+    while True:
+        print_genre_list(genres)
+        back_hint = "0 untuk keluar" if standalone else "0 untuk kembali ke Menu Utama"
+        console.print(f"[dim]Pilih nomor atau ketik nama genre ({back_hint})[/dim]")
+        raw = Prompt.ask("Pilih genre", default="1").strip()
+
+        if raw == "0":
+            return "quit" if standalone else "menu"
+
+        selected_genre = None
+        if raw.isdigit():
+            idx = int(raw) - 1
+            if 0 <= idx < len(genres):
+                selected_genre = genres[idx]
+        else:
+            q = raw.lower()
+            selected_genre = next(
+                (g for g in genres if g["slug"].lower() == q or g["name"].lower() == q),
+                None,
+            ) or next((g for g in genres if q in g["name"].lower() or q in g["slug"].lower()), None)
+
+        if not selected_genre:
+            console.print(f"[red] Genre '{raw}' tidak ditemukan.[/red]")
+            continue
+
+        page = 1
+        while True:
+            with console.status(
+                f"[bold green] Mengambil anime genre {selected_genre['name']} (hal. {page})...[/bold green]"
+            ):
+                results = get_anime_by_genre(selected_genre["url"], source_id=source_id, limit=20, page=page)
+
+            if not results:
+                console.print(f"\n[yellow]  Tidak ada anime lagi di halaman {page}.[/yellow]\n")
+                break
+
+            nav = _flow_select_anime_and_play(
+                results,
+                table_title=f"Genre: {selected_genre['name']} (Hal. {page}) · {len(results)} anime",
+                allow_main_menu=True,
+                allow_next_page=True,
+            )
+            if nav == "next_page":
+                page += 1
+                continue
+            if nav == "quit":
+                return "quit"
+            break
+
+
 def flow_settings():
     cfg = load_config()
+    available_sources = [s["id"] for s in list_sources()] + ["all"]
     while True:
         auto_str = "[green]ON[/green]" if cfg.get("auto_play_best", True) else "[yellow]OFF[/yellow]"
         qual_str = f"[cyan]{cfg.get('default_quality', '720p')}[/cyan]"
+        src_val = cfg.get("default_source", "otakudesu")
+        src_str = f"[blue]{src_val}[/blue]"
         console.print("\n[bold cyan]Pengaturan[/bold cyan]")
         console.print(f"  [cyan]1[/cyan] Auto-play kualitas terbaik (langsung putar tanpa tanya mirror): {auto_str}")
         console.print(f"  [cyan]2[/cyan] Kualitas default: {qual_str}")
+        console.print(f"  [cyan]3[/cyan] Sumber default: {src_str}")
         console.print("  [dim]0[/dim] Kembali ke Menu Utama")
         console.print()
 
-        choice = Prompt.ask("Pilihan", choices=["1", "2", "0"], default="0")
+        choice = Prompt.ask("Pilihan", choices=["1", "2", "3", "0"], default="0")
         if choice == "1":
             cfg["auto_play_best"] = not cfg.get("auto_play_best", True)
             save_config(cfg)
@@ -294,6 +433,15 @@ def flow_settings():
             cfg["default_quality"] = q
             save_config(cfg)
             console.print(f"[green]Kualitas default diubah ke {q}.[/green]")
+        elif choice == "3":
+            s = Prompt.ask(
+                "Pilih sumber default",
+                choices=available_sources,
+                default=src_val if src_val in available_sources else "otakudesu",
+            )
+            cfg["default_source"] = s
+            save_config(cfg)
+            console.print(f"[green]Sumber default diubah ke {s}.[/green]")
         else:
             return
 
@@ -362,7 +510,7 @@ def flow_continue(standalone: bool = True) -> str:
         return nav
 
 
-def flow_ongoing(source_id: str = "all", limit: int = 20):
+def flow_ongoing(source_id: str = "otakudesu", limit: int = 20):
     """
     Browse daftar anime ongoing / rilisan terbaru lalu lanjut ke flow pilih episode & play.
     """
@@ -407,24 +555,33 @@ def flow_search_and_play():
         cfg = load_config()
         auto_label = "ON" if cfg.get("auto_play_best", True) else "OFF"
         qual_label = cfg.get("default_quality", "720p")
+        default_source = cfg.get("default_source", "otakudesu")
 
         console.print("\n[bold cyan]Menu Utama[/bold cyan]")
-        console.print("  [cyan]1[/cyan] [bold]Cari judul anime[/bold]")
+        console.print(f"  [cyan]1[/cyan] [bold]Cari judul anime[/bold] [dim](default: {default_source})[/dim]")
         console.print("  [green]2[/green] [bold]Browse Ongoing / Rilisan Terbaru[/bold]")
+        console.print("  [blue]3[/blue] [bold]Cari Anime berdasarkan Genre[/bold]")
         if history:
             last = history[0]
             console.print(
-                f"  [yellow]3[/yellow] [bold]Lanjut Nonton[/bold] "
+                f"  [yellow]4[/yellow] [bold]Lanjut Nonton[/bold] "
                 f"[dim]({last['title'][:32]} · Ep {last.get('last_episode', '?')})[/dim]"
             )
         else:
-            console.print("  [yellow]3[/yellow] [bold]Lanjut Nonton[/bold] [dim](belum ada riwayat)[/dim]")
-        console.print(f"  [magenta]4[/magenta] [bold]Pengaturan[/bold] [dim](Auto-play: {auto_label} · {qual_label})[/dim]")
-        console.print("  [blue]u[/blue] [bold]Update anicli-id[/bold]")
+            console.print("  [yellow]4[/yellow] [bold]Lanjut Nonton[/bold] [dim](belum ada riwayat)[/dim]")
+        console.print(
+            f"  [magenta]5[/magenta] [bold]Pengaturan[/bold] "
+            f"[dim](Auto-play: {auto_label} · {qual_label} · {default_source})[/dim]"
+        )
+        console.print("  [dim]u[/dim] Update anicli-id")
         console.print("  [dim]0[/dim] Keluar")
         console.print()
 
-        menu_choice = Prompt.ask("Pilihan", choices=["1", "2", "3", "4", "u", "U", "0"], default="1").lower()
+        menu_choice = Prompt.ask(
+            "Pilihan",
+            choices=["1", "2", "3", "4", "5", "u", "U", "0"],
+            default="1",
+        ).lower()
 
         if menu_choice == "0":
             console.print("[dim]Sampai jumpa![/dim]")
@@ -434,19 +591,25 @@ def flow_search_and_play():
             run_update()
             continue
 
-        if menu_choice == "4":
+        if menu_choice == "5":
             flow_settings()
             continue
 
-        if menu_choice == "3":
+        if menu_choice == "4":
             nav = flow_continue(standalone=False)
+            if nav == "quit":
+                return
+            continue
+
+        if menu_choice == "3":
+            nav = flow_genre(source_id=default_source, standalone=False)
             if nav == "quit":
                 return
             continue
 
         if menu_choice == "2":
             with console.status("[bold green] Mengambil daftar anime ongoing...[/bold green]"):
-                results = get_ongoing_all(source_id="all", limit=20)
+                results = get_ongoing_all(source_id=default_source, limit=20)
             if not results:
                 console.print("\n[yellow]  Gagal mengambil daftar ongoing.[/yellow]\n")
                 continue
@@ -459,26 +622,25 @@ def flow_search_and_play():
                 return
             continue
 
-        source_id = select_source()
-        if not source_id:
-            continue
-
-        console.print("\n[bold] Cari anime[/bold] [dim](kosongkan untuk kembali)[/dim]")
+        console.print(f"\n[bold] Cari anime[/bold] [dim](sumber: {default_source} · kosongkan untuk kembali)[/dim]")
         query = Prompt.ask("   Masukkan judul", default="").strip()
 
         if not query:
             continue
 
         discord_rpc.set_searching(query)
-        with console.status("[bold green] Mencari di semua sumber...[/bold green]"):
-            if source_id == "all":
+        with console.status(f"[bold green] Mencari di {default_source}...[/bold green]"):
+            if default_source == "all":
                 results = search_all(query)
             else:
                 from .scrapers import SOURCES
-                module = SOURCES[source_id]["module"]
-                results = module.search_anime(query)
-                for r in results:
-                    r["source"] = source_id
+                if default_source in SOURCES:
+                    module = SOURCES[default_source]["module"]
+                    results = module.search_anime(query)
+                    for r in results:
+                        r["source"] = default_source
+                else:
+                    results = search_all(query)
 
         if not results:
             print_search_results(results)
@@ -493,6 +655,7 @@ def _flow_select_anime_and_play(
     results: list[dict],
     table_title: str | None = None,
     allow_main_menu: bool = True,
+    allow_next_page: bool = False,
 ) -> str:
     if not results:
         print_search_results(results, title=table_title)
@@ -500,17 +663,23 @@ def _flow_select_anime_and_play(
 
     while True:
         print_search_results(results, title=table_title)
-        if allow_main_menu:
-            console.print("[dim]Ketik 0 untuk kembali ke Menu Utama[/dim]")
-        else:
-            console.print("[dim]Ketik 0 untuk keluar[/dim]")
+        hints = []
+        if allow_next_page:
+            hints.append("n untuk halaman berikutnya")
+        hints.append("0 untuk kembali" if allow_main_menu else "0 untuk keluar")
+        console.print(f"[dim]Ketik {' · '.join(hints)}[/dim]")
         console.print()
         valid = ["0"] + [str(i) for i in range(1, len(results) + 1)]
-        choice = IntPrompt.ask(
+        if allow_next_page:
+            valid.extend(["n", "N"])
+        raw_choice = Prompt.ask(
             "Pilih nomor anime",
-            default=1,
+            default="1",
             choices=valid,
-        )
+        ).lower()
+        if raw_choice == "n" and allow_next_page:
+            return "next_page"
+        choice = int(raw_choice)
         if choice == 0:
             return "menu" if allow_main_menu else "quit"
 
@@ -838,7 +1007,7 @@ def _auto_play_remaining(remaining_videos: list, preferred_vid: dict, vid_idx: i
         play_multiple(video_list, title_prefix=anime_title)
 
 
-def flow_quick_play(anime_query: str, episode_num: int | None = None, source_filter: str = "all"):
+def flow_quick_play(anime_query: str, episode_num: int | None = None, source_filter: str = "otakudesu"):
     with console.status(f"[bold green] Mencari: {anime_query}...[/bold green]"):
         if source_filter == "all":
             results = search_all(anime_query)
@@ -889,9 +1058,19 @@ def flow_quick_play(anime_query: str, episode_num: int | None = None, source_fil
     )
 
 
-def flow_download_only(anime_query: str, episode_num: int, quality: str = "720p"):
+def flow_download_only(anime_query: str, episode_num: int, quality: str = "720p", source_filter: str = "otakudesu"):
     with console.status(f"[bold green] Mencari: {anime_query}...[/bold green]"):
-        results = search_all(anime_query)
+        if source_filter == "all":
+            results = search_all(anime_query)
+        else:
+            from .scrapers import SOURCES
+            if source_filter in SOURCES:
+                module = SOURCES[source_filter]["module"]
+                results = module.search_anime(anime_query)
+                for r in results:
+                    r["source"] = source_filter
+            else:
+                results = search_all(anime_query)
 
     if not results:
         console.print(f"[red] Tidak ditemukan: '{anime_query}'[/red]")
