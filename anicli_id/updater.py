@@ -1,41 +1,102 @@
 """
-Self-updater untuk anicli-id (mendukung instalasi git clone maupun ZIP/pip).
+Update checker & self-updater untuk anicli-id.
+- Cek versi terbaru di GitHub Releases (di-cache 6 jam agar startup tetap cepat)
+- Mendukung update untuk instalasi git clone, folder ZIP, maupun pip/pipx.
 """
 
+import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
 
+from . import __version__
+from .storage import get_config_dir
+
+REPO_API_LATEST = "https://api.github.com/repos/zfchial/anicli-id/releases/latest"
 REPO_ZIP_URL = "https://github.com/zfchial/anicli-id/archive/refs/heads/main.zip"
+CHECK_TTL_SECONDS = 6 * 3600  # 6 jam
 
 
 def _package_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def run_update() -> bool:
-    root = _package_root()
-    git_bin = shutil.which("git")
+def _parse_version(ver: str) -> tuple[int, ...]:
+    nums = re.findall(r"\d+", ver or "")
+    return tuple(int(n) for n in nums) if nums else (0,)
 
-    if (root / ".git").exists() and git_bin:
-        print(f"Mengupdate dari git ({root})...")
-        pull = subprocess.run([git_bin, "-C", str(root), "pull", "--ff-only"])
-        if pull.returncode != 0:
-            print("[ERROR] git pull gagal. Pastikan tidak ada perubahan lokal yang bentrok.")
-            return False
 
-        pip_res = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-e", str(root), "--no-deps", "--quiet"]
+def _cache_path() -> Path:
+    return get_config_dir() / "update_check.json"
+
+
+def _clear_update_cache() -> None:
+    try:
+        p = _cache_path()
+        if p.exists():
+            p.unlink()
+    except Exception:
+        pass
+
+
+def check_for_update(force: bool = False) -> dict | None:
+    """
+    Cek apakah ada rilis lebih baru di GitHub Releases.
+    Returns dict {current, latest, url} jika ada update, atau None jika sudah terbaru / gagal cek.
+    """
+    cache_file = _cache_path()
+    now = time.time()
+
+    if not force and cache_file.exists():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if now - cached.get("checked_at", 0) < CHECK_TTL_SECONDS:
+                latest = cached.get("latest", "")
+                if latest and _parse_version(latest) > _parse_version(__version__):
+                    return {
+                        "current": __version__,
+                        "latest": latest,
+                        "url": cached.get("url", "https://github.com/zfchial/anicli-id/releases/latest"),
+                    }
+                return None
+        except Exception:
+            pass
+
+    try:
+        req = urllib.request.Request(
+            REPO_API_LATEST,
+            headers={"User-Agent": f"anicli-id/{__version__}"},
         )
-        if pip_res.returncode != 0:
-            print("[WARN] Source sudah ter-update, tapi reinstall metadata pip gagal.")
-        print("anicli-id berhasil di-update!")
-        return True
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        latest = str(data.get("tag_name", "")).lstrip("vV").strip()
+        html_url = data.get("html_url", "https://github.com/zfchial/anicli-id/releases/latest")
 
+        if latest:
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(
+                    json.dumps({"checked_at": now, "latest": latest, "url": html_url}),
+                    encoding="utf-8",
+                )
+            except Exception:
+                pass
+
+            if _parse_version(latest) > _parse_version(__version__):
+                return {"current": __version__, "latest": latest, "url": html_url}
+    except Exception:
+        return None
+
+    return None
+
+
+def _update_via_zip(root: Path) -> bool:
     print("Mengunduh versi terbaru dari GitHub...")
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -49,19 +110,72 @@ def run_update() -> bool:
                 src_root = extract_dir / "anicli-id-main"
                 if src_root.exists():
                     shutil.copytree(src_root / "anicli_id", root / "anicli_id", dirs_exist_ok=True)
-                    if (src_root / "pyproject.toml").exists():
-                        shutil.copy2(src_root / "pyproject.toml", root / "pyproject.toml")
+                    for fname in ("pyproject.toml", "README.md", "install.bat", "install.sh"):
+                        src_f = src_root / fname
+                        if src_f.exists():
+                            shutil.copy2(src_f, root / fname)
                     subprocess.run(
-                        [sys.executable, "-m", "pip", "install", "-e", str(root), "--no-deps", "--quiet"]
+                        [sys.executable, "-m", "pip", "install", "--upgrade", "-e", str(root), "--quiet"]
                     )
-                    print("anicli-id berhasil di-update!")
                     return True
 
-            res = subprocess.run([sys.executable, "-m", "pip", "install", "--upgrade", str(zip_path)])
-            if res.returncode == 0:
-                print("anicli-id berhasil di-update!")
-                return True
-            return False
+            res = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--upgrade", "--force-reinstall", str(zip_path)]
+            )
+            return res.returncode == 0
     except Exception as e:
-        print(f"[ERROR] Gagal mengupdate anicli-id: {e}")
+        print(f"[ERROR] Gagal mengupdate dari ZIP: {e}")
         return False
+
+
+def _read_installed_version() -> str:
+    try:
+        out = subprocess.check_output(
+            [sys.executable, "-c", "import anicli_id; print(anicli_id.__version__)"],
+            text=True,
+            timeout=10,
+        ).strip()
+        return out or __version__
+    except Exception:
+        return __version__
+
+
+def run_update() -> bool:
+    info = check_for_update(force=True)
+    if info:
+        print(f"Update tersedia: v{info['current']} -> v{info['latest']}")
+    else:
+        print(f"Memeriksa pembaruan (versi saat ini: v{__version__})...")
+
+    root = _package_root()
+    git_bin = shutil.which("git")
+    ok = False
+
+    if (root / ".git").exists() and git_bin:
+        print(f"Mengupdate dari git ({root})...")
+        fetch = subprocess.run([git_bin, "-C", str(root), "fetch", "origin", "main", "--depth", "1"])
+        if fetch.returncode == 0:
+            reset = subprocess.run([git_bin, "-C", str(root), "reset", "--hard", "origin/main"])
+            if reset.returncode == 0:
+                subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--upgrade", "-e", str(root), "--quiet"]
+                )
+                ok = True
+        if not ok:
+            print("Git update gagal, mencoba metode ZIP...")
+            ok = _update_via_zip(root)
+    else:
+        ok = _update_via_zip(root)
+
+    if ok:
+        _clear_update_cache()
+        new_ver = _read_installed_version()
+        if new_ver != __version__:
+            print(f"anicli-id berhasil di-update: v{__version__} -> v{new_ver}!")
+            print("Silakan tutup dan buka ulang anicli-id agar versi baru aktif.")
+        else:
+            print(f"anicli-id sudah di versi terbaru (v{new_ver})!")
+        return True
+
+    print("[ERROR] Update gagal. Coba jalankan ulang install.bat / install.sh.")
+    return False

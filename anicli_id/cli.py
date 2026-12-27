@@ -27,14 +27,14 @@ from .scrapers import list_sources
 from .player import play_video, play_multiple, download_video, check_mpv_installed, list_available_players
 from .rpc import discord_rpc
 from .storage import load_config, save_config, load_history, record_watch
-from .updater import run_update
+from .updater import run_update, check_for_update
 from .troubleshooter import show_playback_help
 
 console = Console()
 
 BANNER_ART = (
     "[bold magenta] ▄▀█ █▄ █ █ █▀▀ █   █   █ █▀▄[/bold magenta]\n"
-    "[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v0.4.2[/dim]"
+    "[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v0.4.3[/dim]"
 )
 
 SOURCE_COLORS = {
@@ -66,6 +66,19 @@ def print_banner():
             padding=(0, 2),
         )
     )
+
+    upd = check_for_update()
+    if upd:
+        console.print(
+            Panel(
+                f"[bold yellow]Versi baru tersedia:[/bold yellow] [dim]v{upd['current']}[/dim] → [bold green]v{upd['latest']}[/bold green]\n"
+                f"[dim]Pilih [bold cyan]\\[u][/bold cyan] di Menu Utama atau jalankan [cyan]anicli-id --update[/cyan][/dim]",
+                title="[bold yellow]★ Update Tersedia[/bold yellow]",
+                box=box.ROUNDED,
+                border_style="yellow",
+                padding=(0, 2),
+            )
+        )
 
 
 def print_system_info():
@@ -712,7 +725,15 @@ def flow_search_and_play():
             "[bold white]Pengaturan[/bold white]",
             f"Auto-play {auto_label} · {qual_label} · {default_source}",
         )
-        menu.add_row("[dim][u][/dim]", "Update anicli-id", "ambil versi terbaru")
+        upd = check_for_update()
+        if upd:
+            menu.add_row(
+                "[bold green]\\[u][/bold green]",
+                "[bold green]Update anicli-id[/bold green]",
+                f"v{upd['latest']} tersedia!",
+            )
+        else:
+            menu.add_row("[dim]\\[u][/dim]", "Update anicli-id", "cek / ambil versi terbaru")
         menu.add_row("[dim][0][/dim]", "[dim]Keluar[/dim]", "")
 
         console.print()

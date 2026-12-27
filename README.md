@@ -6,7 +6,7 @@ CLI tool untuk streaming & download anime Sub Indo dari **Otakudesu** dan **Same
 
 ![Python](https://img.shields.io/badge/Python-3.9+-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Version](https://img.shields.io/badge/Version-0.4.2-orange.svg)
+![Version](https://img.shields.io/badge/Version-0.4.3-orange.svg)
 
 ## Fitur
 
