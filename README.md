@@ -17,7 +17,7 @@ CLI tool untuk streaming & download anime Sub Indo dari **Otakudesu** dan **Same
 - Auto-play kualitas default (bisa diatur di menu Pengaturan) + fallback `mpv + yt-dlp`
 - Download episode (`yt-dlp` / `curl` / `wget`)
 - Marathon mode — auto-play episode berurutan
-- Self-update 1 perintah (`anicli-id --update`)
+- Self-update 1 perintah (`anicli-id --update`) & **Error Solver + Doctor** (`anicli-id --doctor`)
 - Discord Rich Presence otomatis
 - Tampilan CLI dengan Rich
 
@@ -110,6 +110,7 @@ anicli-id -g                         # Browse anime berdasarkan genre
 anicli-id -g action                  # Langsung buka genre Action
 anicli-id -c                         # Lanjut nonton dari riwayat
 anicli-id --update                   # Update anicli-id ke versi terbaru
+anicli-id --doctor                   # Cek koneksi, mpv, yt-dlp & diagnosis error
 ```
 
 ### Navigasi Episode
@@ -138,6 +139,7 @@ Setelah selesai menonton/download satu episode, kamu bisa langsung pindah tanpa 
 | `-s`, `--source` | Source: otakudesu (default) / samehadaku / muse_indonesia / all |
 | `-m`, `--marathon` | Marathon mode (auto-play) |
 | `--update` | Update `anicli-id` ke versi terbaru |
+| `--doctor` | Cek kesehatan sistem (Python, mpv, yt-dlp, koneksi Otakudesu) |
 | `-v`, `--version` | Tampilkan versi |
 
 ## Dependencies

@@ -10,6 +10,7 @@ from .cli import flow_search_and_play, flow_ongoing, flow_genre, flow_continue, 
 from .scrapers import list_sources
 from .rpc import discord_rpc
 from .updater import run_update
+from .troubleshooter import handle_error, run_doctor
 
 
 def main():
@@ -37,6 +38,7 @@ def main():
             f"  %(prog)s -g action                # Langsung buka genre Action\n"
             f"  %(prog)s -c                       # Lanjut nonton dari riwayat\n"
             f"  %(prog)s --update                 # Update anicli-id ke versi terbaru\n"
+            f"  %(prog)s --doctor                 # Cek koneksi, mpv, yt-dlp & diagnosis error\n"
             f"  %(prog)s \"frieren\"                # Quick play\n"
             f"  %(prog)s \"frieren\" -e 10          # Play episode 10\n"
             f"  %(prog)s \"frieren\" -d -e 10       # Download episode 10\n"
@@ -107,6 +109,12 @@ def main():
     )
 
     parser.add_argument(
+        "--doctor",
+        action="store_true",
+        help="Cek kesehatan sistem (Python, mpv, yt-dlp, koneksi Otakudesu)",
+    )
+
+    parser.add_argument(
         "-m", "--marathon",
         action="store_true",
         help="Marathon mode: play from --episode to latest",
@@ -121,7 +129,10 @@ def main():
     args = parser.parse_args()
 
     try:
-        if args.update:
+        if args.doctor:
+            ok = run_doctor()
+            sys.exit(0 if ok else 1)
+        elif args.update:
             ok = run_update()
             sys.exit(0 if ok else 1)
         elif args.continue_watch:
@@ -141,6 +152,11 @@ def main():
                 flow_quick_play(args.query, args.episode, args.source)
         else:
             flow_search_and_play()
+    except KeyboardInterrupt:
+        console.print("\n[dim]Dihentikan oleh pengguna.[/dim]")
+    except Exception as exc:
+        handle_error(exc, context="cli")
+        sys.exit(1)
     finally:
         discord_rpc.close()
 

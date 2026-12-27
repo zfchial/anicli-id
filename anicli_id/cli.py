@@ -27,6 +27,7 @@ from .player import play_video, play_multiple, download_video, check_mpv_install
 from .rpc import discord_rpc
 from .storage import load_config, save_config, load_history, record_watch
 from .updater import run_update
+from .troubleshooter import show_playback_help
 
 console = Console()
 
@@ -1004,7 +1005,10 @@ def _episode_session_loop(
                         alt_url = resolve_stream_url(src, alt["url"])
                         alt_needs_ytdlp = alt.get("source") != "direct_stream"
                         if play_video(alt_url, quality=alt["quality"], title=play_title, use_ytdlp=alt_needs_ytdlp):
+                            ok = True
                             break
+                if not ok:
+                    show_playback_help(anime_title)
 
                 if len(selected_videos) > 1:
                     console.print()
