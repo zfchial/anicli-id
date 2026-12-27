@@ -157,13 +157,14 @@ def print_anime_detail(info: dict, fallback_title: str = "", source: str = ""):
 
     header_lines = [f"[bold cyan]{title}[/bold cyan]"]
     if japanese:
-        header_lines.append(f"[dim]{japanese}[/dim]")
+        jp_display = japanese if len(japanese) <= 32 else japanese[:31].rstrip() + "…"
+        header_lines.append(f"[dim]{jp_display}[/dim]")
 
-    meta = Table(box=None, show_header=False, padding=(0, 2))
-    meta.add_column(style="dim", width=11)
-    meta.add_column(min_width=24)
-    meta.add_column(style="dim", width=11)
-    meta.add_column(min_width=22)
+    meta = Table(box=None, show_header=False, padding=(0, 1))
+    meta.add_column(style="dim", width=10, no_wrap=True)
+    meta.add_column(max_width=24, overflow="fold")
+    meta.add_column(style="dim", width=10, no_wrap=True)
+    meta.add_column(max_width=24, overflow="fold")
 
     pairs = []
     if score:
@@ -197,10 +198,18 @@ def print_anime_detail(info: dict, fallback_title: str = "", source: str = ""):
     if genres:
         parts.append(Text.from_markup(f"\n[dim]Genre    :[/dim] [cyan]{genres}[/cyan]"))
     if synopsis:
-        short_syn = synopsis if len(synopsis) <= 260 else synopsis[:257].rstrip() + "..."
-        parts.append(Text.from_markup(f"\n[dim]{short_syn}[/dim]"))
+        clean_syn = re.sub(r"\s+", " ", synopsis).strip()
+        if len(clean_syn) > 420:
+            cut = clean_syn[:420]
+            last_dot = cut.rfind(".")
+            if last_dot > 200:
+                clean_syn = cut[:last_dot + 1]
+            else:
+                clean_syn = cut.rsplit(" ", 1)[0].rstrip(",;:") + "…"
+        parts.append(Text.from_markup(f"\n[dim]Sinopsis :[/dim]\n[white]{clean_syn}[/white]"))
 
     subtitle = f"[dim]Sumber: {source.upper()}[/dim]" if source else None
+    panel_width = min(console.width, 78)
     console.print()
     console.print(
         Panel(
@@ -210,6 +219,7 @@ def print_anime_detail(info: dict, fallback_title: str = "", source: str = ""):
             subtitle_align="right",
             box=box.ROUNDED,
             border_style="bright_black",
+            width=panel_width,
             padding=(0, 2),
         )
     )
