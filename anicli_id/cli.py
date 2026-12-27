@@ -21,7 +21,7 @@ from .updater import run_update
 
 console = Console()
 
-BANNER = "[bold magenta]ANICLI-ID[/bold magenta] [dim]v0.3.0[/dim]"
+BANNER = "[bold magenta]ANICLI-ID[/bold magenta] [dim]v0.4.0[/dim]"
 
 SOURCE_COLORS = {
     "otakudesu": "blue",

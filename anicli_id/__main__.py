@@ -105,7 +105,7 @@ def main():
     parser.add_argument(
         "-v", "--version",
         action="version",
-        version="%(prog)s v0.3.0 —  Anime Sub Indo Multi-Source",
+        version="%(prog)s v0.4.0 —  Anime Sub Indo Multi-Source",
     )
 
     args = parser.parse_args()

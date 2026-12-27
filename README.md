@@ -6,7 +6,7 @@ CLI tool untuk streaming & download anime Sub Indo dari **Otakudesu** dan **Same
 
 ![Python](https://img.shields.io/badge/Python-3.9+-blue.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
-![Version](https://img.shields.io/badge/Version-0.3.0-orange.svg)
+![Version](https://img.shields.io/badge/Version-0.4.0-orange.svg)
 
 ## Fitur
 
@@ -42,7 +42,7 @@ pip install -e .
 
 ### Windows
 
-**Cara cepat (1x klik):** download [install.bat](https://github.com/zfchial/anicli-id/raw/refs/heads/main/install.bat), letakkan di folder mana pun, lalu double-click. Script otomatis memasang Python 3.9+, Git, mpv, yt-dlp, mengunduh source, membuat virtual environment, dan membuat shortcut `anicli-id.bat` di Desktop.
+**Cara cepat (1x klik):** download `install.bat` dari halaman [Releases terbaru](https://github.com/zfchial/anicli-id/releases/latest) (atau langsung [install.bat](https://github.com/zfchial/anicli-id/releases/latest/download/install.bat)), letakkan di folder mana pun, lalu double-click. Script otomatis memasang Python 3.9+, Git, mpv, yt-dlp, mengunduh source, membuat virtual environment, dan membuat shortcut `anicli-id.bat` di Desktop.
 
 Catatan: klik "Ya" jika muncul UAC, dan "More info → Run anyway" jika SmartScreen memperingatkan file .bat. Python otomatis diunduh lewat winget, atau langsung dari python.org jika winget tidak tersedia.
 
