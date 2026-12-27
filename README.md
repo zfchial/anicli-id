@@ -23,21 +23,38 @@ CLI tool untuk streaming & download anime Sub Indo dari **Otakudesu** dan **Same
 
 ## Instalasi
 
-### Linux
+### Linux & macOS
+
+**Cara cepat (1 baris):**
 
 ```bash
-# Install mpv
+curl -fsSL https://raw.githubusercontent.com/zfchial/anicli-id/main/install.sh | bash
+```
+
+Script ini otomatis memasang `mpv`, `python3`, `git` (mendukung `apt`, `pacman`, `dnf`, `zypper`, `apk`, dan `brew` di macOS), membuat virtual environment terisolasi (bebas error PEP 668), memasang `yt-dlp`, serta membuat perintah `anicli-id` di `~/.local/bin`.
+
+**Alternatif dengan `pipx` / `uv`** (pastikan `mpv` sudah terpasang):
+
+```bash
+pipx install git+https://github.com/zfchial/anicli-id.git
+# atau
+uv tool install git+https://github.com/zfchial/anicli-id.git
+```
+
+**Cara manual:**
+
+```bash
+# 1. Install mpv
 sudo apt install mpv          # Debian/Ubuntu
 sudo pacman -S mpv            # Arch
 sudo dnf install mpv          # Fedora
+brew install mpv              # macOS
 
-# (Opsional tapi recommended)
-pip install yt-dlp
-
-# Clone & install
+# 2. Clone & install di virtual environment
 git clone https://github.com/zfchial/anicli-id.git
 cd anicli-id
-pip install -e .
+python3 -m venv .venv
+.venv/bin/pip install -e . yt-dlp
 ```
 
 ### Windows
@@ -69,14 +86,7 @@ pip install -e .
 
 ### macOS
 
-```bash
-brew install mpv
-pip install yt-dlp  # opsional
-
-git clone https://github.com/zfchial/anicli-id.git
-cd anicli-id
-pip install -e .
-```
+Gunakan installer 1 baris pada bagian **Linux & macOS** di atas (menggunakan Homebrew secara otomatis).
 
 ## Cara Pakai
 
@@ -159,6 +169,7 @@ anicli-id/
 │       ├── samehadaku.py # Samehadaku scraper
 │       └── muse_indonesia.py
 ├── install.bat
+├── install.sh
 ├── pyproject.toml
 └── README.md
 ```
