@@ -125,29 +125,41 @@ if ! python3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) el
   exit 1
 fi
 
+update_via_tarball() {
+  local tmp_dir
+  tmp_dir="$(mktemp -d)"
+  curl -fsSL "$REPO_TAR_URL" -o "$tmp_dir/anicli-id.tar.gz"
+  tar -xzf "$tmp_dir/anicli-id.tar.gz" -C "$tmp_dir"
+  mkdir -p "$INSTALL_DIR"
+  cp -R "$tmp_dir/anicli-id-main/." "$INSTALL_DIR/"
+  rm -rf "$tmp_dir"
+}
+
 echo "[2/4] Mengunduh / memperbarui source ke $INSTALL_DIR..."
 mkdir -p "$(dirname "$INSTALL_DIR")"
 if [ -d "$INSTALL_DIR/.git" ] && command -v git >/dev/null 2>&1; then
-  git -C "$INSTALL_DIR" pull --ff-only
+  echo "      Instalasi lama ditemukan — memperbarui ke versi terbaru..."
+  if ! (git -C "$INSTALL_DIR" fetch origin main --depth 1 && git -C "$INSTALL_DIR" reset --hard origin/main); then
+    echo "      Git update gagal, fallback ke arsip GitHub..."
+    update_via_tarball
+  fi
+elif [ -f "$INSTALL_DIR/pyproject.toml" ]; then
+  echo "      Instalasi lama ditemukan — memperbarui source..."
+  update_via_tarball
 elif command -v git >/dev/null 2>&1; then
   rm -rf "$INSTALL_DIR"
   git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
 else
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "$tmp_dir"' EXIT
-  curl -fsSL "$REPO_TAR_URL" -o "$tmp_dir/anicli-id.tar.gz"
-  tar -xzf "$tmp_dir/anicli-id.tar.gz" -C "$tmp_dir"
-  rm -rf "$INSTALL_DIR"
-  mv "$tmp_dir/anicli-id-main" "$INSTALL_DIR"
+  update_via_tarball
 fi
 
-echo "[3/4] Menyiapkan virtual environment & memasang paket Python..."
+echo "[3/4] Menyiapkan / memperbarui virtual environment & paket Python..."
 VENV_DIR="$INSTALL_DIR/.venv"
-if [ ! -d "$VENV_DIR" ]; then
+if [ ! -x "$VENV_DIR/bin/python" ]; then
   python3 -m venv "$VENV_DIR"
 fi
 "$VENV_DIR/bin/python" -m pip install --upgrade pip --quiet
-"$VENV_DIR/bin/python" -m pip install -e "$INSTALL_DIR" --quiet
+"$VENV_DIR/bin/python" -m pip install --upgrade -e "$INSTALL_DIR" --quiet
 "$VENV_DIR/bin/python" -m pip install --upgrade yt-dlp --quiet || true
 
 echo "[4/4] Membuat command anicli-id di $BIN_DIR..."
@@ -177,6 +189,7 @@ esac
 echo
 "$BIN_DIR/anicli-id" --version
 echo "Selesai! Jalankan perintah: anicli-id"
+echo "Tips: Untuk update di masa depan, cukup jalankan 'anicli-id --update' atau jalankan ulang script ini."
 if [ "$path_updated" -eq 1 ]; then
   echo "Catatan: Buka ulang terminal (atau jalankan: export PATH=\"\$HOME/.local/bin:\$PATH\") agar perintah 'anicli-id' langsung dikenali."
 fi

@@ -78,13 +78,20 @@ goto :mpv_after
 echo mpv already available.
 :mpv_after
 
-echo [4/6] Getting source
+echo [4/6] Getting / updating source
 if exist "%INSTALL_DIR%\.git" (
   if defined GIT (
-    echo Existing git install found. Updating to latest version.
-    "!GIT!" -C "%INSTALL_DIR%" pull --ff-only
+    echo Existing git install found. Updating to latest version...
+    "!GIT!" -C "%INSTALL_DIR%" fetch origin main --depth 1
+    "!GIT!" -C "%INSTALL_DIR%" reset --hard origin/main
+    if not errorlevel 1 goto :source_done
+    echo Git update failed. Falling back to ZIP update...
   )
-  goto :source_done
+  goto :zip_fallback
+)
+if exist "%INSTALL_DIR%\pyproject.toml" (
+  echo Existing install found. Updating via ZIP...
+  goto :zip_fallback
 )
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 pushd "%INSTALL_DIR%"
@@ -103,22 +110,24 @@ if defined GIT (
 )
 goto :source_done
 :zip_fallback
-echo Downloading source ZIP.
+echo Downloading latest source ZIP...
 if exist "%TEMP%\anicli-id-src" rmdir /s /q "%TEMP%\anicli-id-src"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri 'https://github.com/zfchial/anicli-id/archive/refs/heads/main.zip' -OutFile '%TEMP%\anicli-id.zip'; Expand-Archive -Path '%TEMP%\anicli-id.zip' -DestinationPath '%TEMP%\anicli-id-src' -Force; Copy-Item -Path '%TEMP%\anicli-id-src\anicli-id-main\*' -Destination '%INSTALL_DIR%' -Recurse -Force"
 if not exist "%INSTALL_DIR%\pyproject.toml" goto :fail
 :source_done
 echo Source: !INSTALL_DIR!
 
-echo [5/6] Installing Python packages
-"%PY%" -m venv "%INSTALL_DIR%\.venv"
-if errorlevel 1 goto :fail
+echo [5/6] Installing / updating Python packages
+if not exist "%INSTALL_DIR%\.venv\Scripts\python.exe" (
+  "%PY%" -m venv "%INSTALL_DIR%\.venv"
+  if errorlevel 1 goto :fail
+)
 set "VENV=%INSTALL_DIR%\.venv"
-"%VENV%\Scripts\python.exe" -m pip install --upgrade pip
+"%VENV%\Scripts\python.exe" -m pip install --upgrade pip --quiet
 if errorlevel 1 goto :fail
-"%VENV%\Scripts\python.exe" -m pip install -e "%INSTALL_DIR%"
+"%VENV%\Scripts\python.exe" -m pip install --upgrade -e "%INSTALL_DIR%" --quiet
 if errorlevel 1 goto :fail
-if "%INSTALL_YTDLP%"=="1" "%VENV%\Scripts\python.exe" -m pip install yt-dlp
+if "%INSTALL_YTDLP%"=="1" "%VENV%\Scripts\python.exe" -m pip install --upgrade yt-dlp --quiet
 
 echo [6/6] Creating launcher
 set "PATH=%VENV%\Scripts;%PATH%"
@@ -132,6 +141,7 @@ echo Launcher: !LAUNCHER!
 if errorlevel 1 goto :fail
 echo.
 echo Done. Open the Desktop shortcut or run: anicli-id
+echo Tip: To update later, run "anicli-id --update" or run this installer again.
 timeout /t 8 >nul
 exit /b 0
 

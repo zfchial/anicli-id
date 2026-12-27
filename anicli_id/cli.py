@@ -34,7 +34,7 @@ console = Console()
 
 BANNER_ART = (
     "[bold magenta] ▄▀█ █▄ █ █ █▀▀ █   █   █ █▀▄[/bold magenta]\n"
-    "[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v0.4.1[/dim]"
+    "[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v0.4.2[/dim]"
 )
 
 SOURCE_COLORS = {
