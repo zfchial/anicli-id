@@ -110,9 +110,9 @@ def print_search_results(results: list[dict], title: str | None = None):
         pad_edge=True,
         padding=(0, 1),
     )
-    table.add_column("#", style="bold dim", width=3, justify="right", no_wrap=True)
-    table.add_column("Judul Anime", style="bold white", max_width=44, no_wrap=True, overflow="ellipsis")
-    table.add_column("Sumber", justify="center", width=11, no_wrap=True)
+    table.add_column("#", style="bold dim", min_width=2, justify="right", no_wrap=True)
+    table.add_column("Judul Anime", style="bold white", max_width=40, no_wrap=True, overflow="ellipsis")
+    table.add_column("Sumber", justify="center", min_width=9, no_wrap=True)
     table.add_column("Info", style="green", justify="left", max_width=22, no_wrap=True, overflow="ellipsis")
 
     for i, anime in enumerate(results, 1):
@@ -233,7 +233,7 @@ def print_episode_list(episodes: list[dict], anime_title: str = ""):
         border_style="bright_black",
         padding=(0, 1),
     )
-    table.add_column("#", style="bold dim", width=3, justify="right", no_wrap=True)
+    table.add_column("#", style="bold dim", min_width=2, justify="right", no_wrap=True)
     table.add_column("Episode", style="bold white", justify="left", min_width=14, no_wrap=True)
     table.add_column("Judul", style="cyan", max_width=52, no_wrap=True, overflow="ellipsis")
 
@@ -393,10 +393,10 @@ def print_history(history: list[dict]):
         border_style="bright_black",
         padding=(0, 1),
     )
-    table.add_column("#", style="bold dim", width=3, justify="right", no_wrap=True)
-    table.add_column("Judul Anime", style="bold white", max_width=44, no_wrap=True, overflow="ellipsis")
+    table.add_column("#", style="bold dim", min_width=2, justify="right", no_wrap=True)
+    table.add_column("Judul Anime", style="bold white", max_width=42, no_wrap=True, overflow="ellipsis")
     table.add_column("Terakhir", style="green", justify="center", no_wrap=True)
-    table.add_column("Sumber", justify="center", width=11, no_wrap=True)
+    table.add_column("Sumber", justify="center", min_width=9, no_wrap=True)
 
     for i, item in enumerate(history, 1):
         source_id = item.get("source", "?")
