@@ -19,11 +19,14 @@ Struktur HTML Otakudesu (terbaru):
     - <i> = file size
 """
 
+import base64
+import json
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from bs4 import BeautifulSoup
 
-BASE_URL = "https://otakudesu.blog"
+BASE_URL = "https://otakudesu.host"
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -39,8 +42,8 @@ VALID_MIRROR_DOMAINS = [
 ]
 
 NOISE_PATTERNS = [
-    "facebook.com", "twitter.com", "otakudesu.blog/genre",
-    "otakudesu.blog/episode", "sharer.php", "/wp-content/",
+    "facebook.com", "twitter.com", "otakudesu.host/genre",
+    "otakudesu.host/episode", "sharer.php", "/wp-content/",
 ]
 
 
@@ -125,6 +128,63 @@ def search_anime(query: str, limit: int = 12) -> list[dict]:
                 "image": image,
             })
         except Exception as e:
+            continue
+
+    return results
+
+
+def get_ongoing_anime(limit: int = 20, page: int = 1) -> list[dict]:
+    """
+    Ambil daftar anime ongoing / rilisan terbaru dari Otakudesu.
+    Returns list of dict: {title, url, genres, status, rating, image, source}
+    """
+    url = f"{BASE_URL}/ongoing-anime/" if page <= 1 else f"{BASE_URL}/ongoing-anime/page/{page}/"
+
+    try:
+        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        print(f"[ERROR] Gagal mengakses {url}: {e}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    results = []
+
+    for item in soup.select("div.venz ul li"):
+        if len(results) >= limit:
+            break
+
+        try:
+            title_tag = item.select_one("h2.jdlflm")
+            link_tag = item.select_one("div.thumb a")
+            if not title_tag or not link_tag:
+                continue
+
+            title = title_tag.get_text(strip=True)
+            href = link_tag.get("href", "")
+            if not title or not href:
+                continue
+
+            ep_tag = item.select_one("div.epz")
+            day_tag = item.select_one("div.epztipe")
+            ep_text = ep_tag.get_text(strip=True) if ep_tag else ""
+            day_text = day_tag.get_text(strip=True) if day_tag else ""
+            status_parts = [p for p in (ep_text, day_text) if p]
+            status = " · ".join(status_parts) if status_parts else "Ongoing"
+
+            img_tag = item.select_one("div.thumbz img")
+            image = img_tag.get("src", "") if img_tag else ""
+
+            results.append({
+                "title": title,
+                "url": href,
+                "genres": "",
+                "status": status,
+                "rating": "",
+                "image": image,
+                "source": "otakudesu",
+            })
+        except Exception:
             continue
 
     return results
@@ -249,10 +309,27 @@ def _resolve_desustream(embed_url):
         return embed_url
 
 
+def _resolve_single_mirror(mirror_action, nonce, mirror_data, cookies=None):
+    worker_session = requests.Session()
+    worker_session.headers.update(HEADERS)
+    if cookies:
+        worker_session.cookies.update(cookies)
+
+    embed_url = _resolve_mirror_ajax(worker_session, mirror_action, nonce, mirror_data)
+    if not embed_url:
+        return None
+
+    direct_url = None
+    if "desustream" in embed_url.lower():
+        direct_url = _resolve_desustream(embed_url)
+
+    return direct_url or embed_url
+
+
 def get_video_urls(episode_url: str) -> list[dict]:
     """
     Ambil URL video streaming dari halaman episode.
-    Flow: load page → extract mirror data → fetch nonce → resolve mirrors via AJAX
+    Flow: load page → extract mirror data → fetch nonce → resolve mirrors via AJAX (parallel)
     → resolve desustream embed → direct video URL.
 
     Returns list of dict: {quality, url, source, mirror_name}
@@ -281,6 +358,7 @@ def get_video_urls(episode_url: str) -> list[dict]:
             "m720p": "720p",
             "m1080p": "1080p",
         }
+        tasks = []
         for ul in mirror_div.find_all("ul"):
             ul_classes = " ".join(ul.get("class", []))
             quality_label = "Unknown"
@@ -292,27 +370,42 @@ def get_video_urls(episode_url: str) -> list[dict]:
             for a_tag in ul.find_all("a", attrs={"data-content": True}):
                 mirror_name = a_tag.get_text(strip=True)
                 try:
-                    import json as _json
-                    import base64 as _b64
                     dc = a_tag["data-content"]
-                    mirror_data = _json.loads(_b64.b64decode(dc))
+                    mirror_data = json.loads(base64.b64decode(dc))
                 except Exception:
                     continue
+                tasks.append((len(tasks), quality_label, mirror_name, mirror_data))
 
-                embed_url = _resolve_mirror_ajax(session, mirror_action, nonce, mirror_data)
-                if not embed_url or embed_url in seen_urls:
-                    continue
+        if tasks:
+            cookies = session.cookies.get_dict()
+            resolved = {}
+            max_workers = min(6, len(tasks))
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                future_map = {
+                    executor.submit(
+                        _resolve_single_mirror, mirror_action, nonce, mirror_data, cookies
+                    ): idx
+                    for idx, _, _, mirror_data in tasks
+                }
+                for future in as_completed(future_map):
+                    idx = future_map[future]
+                    try:
+                        resolved[idx] = future.result()
+                    except Exception:
+                        resolved[idx] = None
 
-                direct_url = None
-                if "desustream" in embed_url.lower():
-                    direct_url = _resolve_desustream(embed_url)
-
-                final_url = direct_url or embed_url
-                if final_url in seen_urls:
+            for idx, quality_label, mirror_name, _ in tasks:
+                final_url = resolved.get(idx)
+                if not final_url or final_url in seen_urls:
                     continue
                 seen_urls.add(final_url)
 
-                is_direct = final_url and ("googlevideo" in final_url or final_url.endswith(".mp4") or ".mp4?" in final_url or ".m3u8" in final_url)
+                is_direct = final_url and (
+                    "googlevideo" in final_url
+                    or final_url.endswith(".mp4")
+                    or ".mp4?" in final_url
+                    or ".m3u8" in final_url
+                )
                 vid_source = "direct_stream" if is_direct else "embed_stream"
 
                 videos.append({

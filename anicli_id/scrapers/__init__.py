@@ -11,7 +11,7 @@ from . import muse_indonesia
 SOURCES = {
     "otakudesu": {
         "name": "Otakudesu",
-        "url": "https://otakudesu.blog",
+        "url": "https://otakudesu.host",
         "description": "Anime Sub Indo dengan banyak pilihan kualitas & mirror",
         "module": otakudesu,
     },

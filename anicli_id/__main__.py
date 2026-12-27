@@ -6,7 +6,7 @@ Multi-source + Auto-play next episode!
 import sys
 import argparse
 
-from .cli import flow_search_and_play, flow_quick_play, flow_download_only, console
+from .cli import flow_search_and_play, flow_ongoing, flow_quick_play, flow_download_only, console
 from .scrapers import list_sources
 from .rpc import discord_rpc
 
@@ -30,7 +30,8 @@ def main():
             f"\n[bold cyan]Source Tersedia:[/bold cyan]\n"
             f"{sources_info}\n"
             f"\n[bold cyan]Contoh:[/bold cyan]\n"
-            f"  %(prog)s                          # Mode interaktif (pilih source)\n"
+            f"  %(prog)s                          # Mode interaktif (search / ongoing)\n"
+            f"  %(prog)s -o                       # Browse anime ongoing terbaru\n"
             f"  %(prog)s \"frieren\"                # Quick play\n"
             f"  %(prog)s \"frieren\" -e 10          # Play episode 10\n"
             f"  %(prog)s \"frieren\" -d -e 10       # Download episode 10\n"
@@ -74,6 +75,12 @@ def main():
     )
     
     parser.add_argument(
+        "-o", "--ongoing",
+        action="store_true",
+        help="Browse daftar anime ongoing / rilisan terbaru",
+    )
+
+    parser.add_argument(
         "-m", "--marathon",
         action="store_true",
         help="Marathon mode: play from --episode to latest",
@@ -88,7 +95,9 @@ def main():
     args = parser.parse_args()
 
     try:
-        if args.query:
+        if args.ongoing:
+            flow_ongoing(args.source)
+        elif args.query:
             if args.download:
                 if not args.episode:
                     console.print("[red] Download mode perlu nomor episode (-e / --episode)[/red]")

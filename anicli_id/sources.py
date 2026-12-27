@@ -47,6 +47,38 @@ def _search_source(source_id: str, source_info: dict, query: str, limit: int) ->
         return []
 
 
+def get_ongoing_all(source_id: str = "all", limit: int = 20) -> list[dict]:
+    """
+    Ambil daftar anime ongoing dari source yang mendukung get_ongoing_anime().
+    """
+    targets = (
+        [(source_id, SOURCES[source_id])]
+        if source_id != "all" and source_id in SOURCES
+        else list(SOURCES.items())
+    )
+    all_results = []
+
+    with ThreadPoolExecutor(max_workers=max(1, len(targets))) as executor:
+        futures = {}
+        for sid, sinfo in targets:
+            module = sinfo["module"]
+            if hasattr(module, "get_ongoing_anime"):
+                futures[executor.submit(module.get_ongoing_anime, limit)] = sid
+
+        for future in as_completed(futures):
+            sid = futures[future]
+            try:
+                results = future.result()
+                for r in results:
+                    if "source" not in r or not r["source"]:
+                        r["source"] = sid
+                all_results.extend(results)
+            except Exception:
+                pass
+
+    return all_results
+
+
 def get_episode_list(source_id: str, anime_url: str) -> list[dict]:
     module = _get_module(source_id)
     if not module:

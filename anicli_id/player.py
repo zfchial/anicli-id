@@ -41,6 +41,11 @@ def play_video(url: str, quality: str = "", title: str = "", use_ytdlp: bool = T
         print("  • Windows:      choco install mpv")
         return False
 
+    if use_ytdlp and not audio_url and check_ytdlp_installed():
+        if _play_with_ytdlp(url, quality, title):
+            return True
+        print("       Mencoba fallback ke direct stream...")
+
     return _play_direct(url, quality, title, audio_url)
 
 
@@ -87,9 +92,10 @@ def _play_with_ytdlp(url: str, quality: str = "", title: str = "") -> bool:
         "--force-window=immediate",
         "--ytdl",
         f"--ytdl-format={fmt}",
-        "--",
-        url,
     ]
+    if "otakudesu" in url or "desustream" in url:
+        cmd.append("--referrer=https://otakudesu.host/")
+    cmd.extend(["--", url])
 
     print(f"\n  Memutar: {display_title}")
     print(f"   Kualitas: {quality or 'auto'}")
@@ -104,8 +110,7 @@ def _play_with_ytdlp(url: str, quality: str = "", title: str = "") -> bool:
         return True
     except Exception as e:
         print(f"\n[ERROR] Gagal memutar (yt-dlp mode): {e}")
-        print("       Mencoba direct stream...")
-        return _play_direct(url, quality, title)
+        return False
 
 
 def _play_direct(url: str, quality: str = "", title: str = "", audio_url: str = "") -> bool:
@@ -122,7 +127,7 @@ def _play_direct(url: str, quality: str = "", title: str = "", audio_url: str = 
     cmd.extend(["--", url])
 
     if "otakudesu" in url or "desustream" in url:
-        cmd[4:4] = ["--referrer=https://otakudesu.blog/"]
+        cmd[4:4] = ["--referrer=https://otakudesu.host/"]
 
     print(f"\n  Memutar: {display_title}")
     print(f"   Kualitas: {quality or 'default'}")
@@ -221,7 +226,7 @@ def _download_curl(url: str, output_path: str) -> bool:
         "-L",           # Follow redirects
         "-o", output_path,
         "-H", "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-        "-H", "Referer: https://otakudesu.blog/",
+        "-H", "Referer: https://otakudesu.host/",
         "--progress-bar",
         url,
     ]
@@ -241,7 +246,7 @@ def _download_wget(url: str, output_path: str) -> bool:
         "wget",
         "-O", output_path,
         "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-        "--referer=https://otakudesu.blog/",
+        "--referer=https://otakudesu.host/",
         url,
     ]
 
