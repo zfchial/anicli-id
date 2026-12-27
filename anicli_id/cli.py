@@ -18,6 +18,7 @@ from .sources import (
     get_ongoing_all,
     get_genre_list,
     get_anime_by_genre,
+    get_anime_detail,
     get_episode_list,
     get_video_urls,
     resolve_stream_url,
@@ -117,6 +118,88 @@ def print_search_results(results: list[dict], title: str | None = None):
 
     console.print()
     console.print(table)
+
+
+def print_anime_detail(info: dict, fallback_title: str = "", source: str = ""):
+    """
+    Tampilkan kartu detail anime (Judul, Skor, Genre, Studio, Produser, Status, dll.).
+    """
+    title = re.sub(
+        r'\s*Subtitle\s*Indonesia',
+        '',
+        info.get("title") or fallback_title or "Anime",
+        flags=re.IGNORECASE,
+    ).strip()
+    japanese = info.get("japanese", "")
+    score = info.get("score") or info.get("rating") or ""
+    status = info.get("status", "")
+    anime_type = info.get("type", "")
+    total_ep = info.get("total_episodes", "")
+    duration = info.get("duration", "")
+    release = info.get("release_date", "")
+    studio = info.get("studio", "")
+    producer = info.get("producer", "")
+    genres = info.get("genres", "")
+    synopsis = info.get("synopsis", "")
+
+    header_lines = [f"[bold cyan]{title}[/bold cyan]"]
+    if japanese:
+        header_lines.append(f"[dim]{japanese}[/dim]")
+
+    meta = Table(box=None, show_header=False, padding=(0, 2))
+    meta.add_column(style="dim", width=11)
+    meta.add_column(min_width=24)
+    meta.add_column(style="dim", width=11)
+    meta.add_column(min_width=22)
+
+    pairs = []
+    if score:
+        pairs.append(("Skor", f"[bold yellow]★ {score}[/bold yellow]"))
+    if status:
+        pairs.append(("Status", f"[green]{status}[/green]"))
+    if anime_type:
+        pairs.append(("Tipe", f"[white]{anime_type}[/white]"))
+    if total_ep:
+        pairs.append(("Total Ep", f"[white]{total_ep}[/white]"))
+    if studio:
+        pairs.append(("Studio", f"[bold white]{studio}[/bold white]"))
+    if duration:
+        pairs.append(("Durasi", f"[white]{duration}[/white]"))
+    if producer:
+        pairs.append(("Produser", f"[white]{producer}[/white]"))
+    if release:
+        pairs.append(("Rilis", f"[white]{release}[/white]"))
+
+    for i in range(0, len(pairs), 2):
+        k1, v1 = pairs[i]
+        k2, v2 = pairs[i + 1] if i + 1 < len(pairs) else ("", "")
+        meta.add_row(k1, v1, k2, v2)
+
+    from rich.console import Group
+
+    parts = [Text.from_markup("\n".join(header_lines))]
+    if pairs:
+        parts.append(Text(""))
+        parts.append(meta)
+    if genres:
+        parts.append(Text.from_markup(f"\n[dim]Genre    :[/dim] [cyan]{genres}[/cyan]"))
+    if synopsis:
+        short_syn = synopsis if len(synopsis) <= 260 else synopsis[:257].rstrip() + "..."
+        parts.append(Text.from_markup(f"\n[dim]{short_syn}[/dim]"))
+
+    subtitle = f"[dim]Sumber: {source.upper()}[/dim]" if source else None
+    console.print()
+    console.print(
+        Panel(
+            Group(*parts),
+            title="[bold white]▸ Detail Anime[/bold white]",
+            subtitle=subtitle,
+            subtitle_align="right",
+            box=box.ROUNDED,
+            border_style="bright_black",
+            padding=(0, 2),
+        )
+    )
 
 
 def print_episode_list(episodes: list[dict], anime_title: str = ""):
@@ -753,11 +836,17 @@ def _flow_select_anime_and_play(
         src = selected.get("source", "otakudesu")
         anime_title = re.sub(r'\s*Subtitle\s*Indonesia', '', selected['title'], flags=re.IGNORECASE).strip()
 
-        console.print(f"\n[bold green][/bold green] [bold cyan]{anime_title}[/bold cyan]")
-        console.print(f"   [dim]Source: {src.upper()} | Status: {selected.get('status', '-')}[/dim]")
+        with console.status("[bold green] Mengambil detail & episode...[/bold green]"):
+            info, episodes = get_anime_detail(src, selected["url"])
 
-        with console.status("[bold green] Mengambil episode...[/bold green]"):
-            episodes = get_episode_list(src, selected["url"])
+        if info:
+            print_anime_detail(info, fallback_title=anime_title, source=src)
+        else:
+            print_anime_detail(
+                {"title": anime_title, "status": selected.get("status", ""), "genres": selected.get("genres", "")},
+                fallback_title=anime_title,
+                source=src,
+            )
 
         if not episodes:
             print_episode_list(episodes, anime_title)

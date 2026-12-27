@@ -119,6 +119,26 @@ def get_anime_by_genre(
     return []
 
 
+def get_anime_detail(source_id: str, anime_url: str) -> tuple[dict, list[dict]]:
+    """
+    Ambil info detail anime + daftar episode (1 request jika scraper mendukung).
+    """
+    module = _get_module(source_id)
+    if not module:
+        return {}, []
+
+    try:
+        if hasattr(module, "get_anime_detail"):
+            info, episodes = module.get_anime_detail(anime_url)
+            episodes = [ep for ep in episodes if ep["episode_num"] > 0]
+            return info, sorted(episodes, key=lambda x: x["episode_num"])
+        episodes = get_episode_list(source_id, anime_url)
+        return {}, episodes
+    except Exception as e:
+        print(f"[ERROR] Gagal ambil detail anime dari {source_id}: {e}")
+        return {}, []
+
+
 def get_episode_list(source_id: str, anime_url: str) -> list[dict]:
     module = _get_module(source_id)
     if not module:

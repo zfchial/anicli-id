@@ -294,19 +294,7 @@ def get_anime_by_genre(genre_slug_or_url: str, limit: int = 20, page: int = 1) -
     return results
 
 
-def get_episode_list(anime_url: str) -> list[dict]:
-    """
-    Ambil daftar episode dari halaman detail anime.
-    Returns list of dict: {episode_num, url, title}
-    """
-    try:
-        resp = requests.get(anime_url, headers=HEADERS, timeout=15)
-        resp.raise_for_status()
-    except requests.RequestException as e:
-        print(f"[ERROR] Gagal mengakses {anime_url}: {e}")
-        return []
-
-    soup = BeautifulSoup(resp.text, "html.parser")
+def _parse_episode_list(soup: BeautifulSoup) -> list[dict]:
     episodes = []
 
     for li in soup.select("div.episodelist ul li"):
@@ -328,6 +316,22 @@ def get_episode_list(anime_url: str) -> list[dict]:
 
     episodes.sort(key=lambda x: x["episode_num"])
     return episodes
+
+
+def get_episode_list(anime_url: str) -> list[dict]:
+    """
+    Ambil daftar episode dari halaman detail anime.
+    Returns list of dict: {episode_num, url, title}
+    """
+    try:
+        resp = requests.get(anime_url, headers=HEADERS, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        print(f"[ERROR] Gagal mengakses {anime_url}: {e}")
+        return []
+
+    soup = BeautifulSoup(resp.text, "html.parser")
+    return _parse_episode_list(soup)
 
 
 AJAX_URL = f"{BASE_URL}/wp-admin/admin-ajax.php"
@@ -547,56 +551,98 @@ def resolve_stream_url(embed_url: str) -> str | None:
     return embed_url
 
 
-def get_anime_info(anime_url: str) -> dict:
+def _parse_anime_info(soup: BeautifulSoup) -> dict:
+    info = {}
+
+    for sel in [".jdlrx h1", "h1", ".jdlz", ".title"]:
+        tag = soup.select_one(sel)
+        if tag:
+            info["title"] = tag.get_text(strip=True)
+            break
+
+    info_lines = []
+    infozingle = soup.select_one(".infozingle")
+    if infozingle:
+        for p in infozingle.find_all("p"):
+            txt = p.get_text(" ", strip=True)
+            if txt:
+                info_lines.append(txt)
+    else:
+        for sel in [".infoz", ".info"]:
+            info_div = soup.select_one(sel)
+            if info_div:
+                info_lines = [line.strip() for line in info_div.get_text(separator="\n", strip=True).split("\n") if line.strip()]
+                break
+
+    for line in info_lines:
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key_lower = key.strip().lower()
+        value = re.sub(r"\s*,\s*", ", ", value.strip())
+        if not value:
+            continue
+        if key_lower == "judul":
+            info["title"] = value
+        elif "japanese" in key_lower:
+            info["japanese"] = value
+        elif "skor" in key_lower or "rating" in key_lower:
+            info["score"] = value
+            info["rating"] = value
+        elif "produser" in key_lower or "producer" in key_lower:
+            info["producer"] = value
+        elif "tipe" in key_lower or key_lower == "type":
+            info["type"] = value
+        elif "status" in key_lower:
+            info["status"] = value
+        elif "episode" in key_lower:
+            info["total_episodes"] = value
+        elif "durasi" in key_lower or "duration" in key_lower:
+            info["duration"] = value
+        elif "rilis" in key_lower or "release" in key_lower:
+            info["release_date"] = value
+        elif "studio" in key_lower:
+            info["studio"] = value
+        elif "genre" in key_lower:
+            info["genres"] = value
+
+    for sel in [".sinopc", ".sinopsis", ".desc", ".summary"]:
+        sinop = soup.select_one(sel)
+        if sinop:
+            txt = sinop.get_text(" ", strip=True)
+            if txt:
+                info["synopsis"] = txt
+                break
+
+    for sel in [".fotoanime img", "div.thumb img", ".image img"]:
+        img = soup.select_one(sel)
+        if img:
+            info["image"] = img.get("src", "")
+            break
+
+    return info
+
+
+def get_anime_detail(anime_url: str) -> tuple[dict, list[dict]]:
     """
-    Ambil info lengkap dari halaman detail anime.
-    Returns: {title, synopsis, genres, status, rating, total_episodes, image}
+    Ambil info lengkap DAN daftar episode dalam 1 request HTTP.
+    Returns: (info_dict, episodes_list)
     """
     try:
         resp = requests.get(anime_url, headers=HEADERS, timeout=15)
         resp.raise_for_status()
     except requests.RequestException as e:
         print(f"[ERROR] Gagal mengakses {anime_url}: {e}")
-        return {}
+        return {}, []
 
     soup = BeautifulSoup(resp.text, "html.parser")
-    info = {}
-    
-    for sel in ["h1", ".jdlz", ".title"]:
-        tag = soup.select_one(sel)
-        if tag:
-            info["title"] = tag.get_text(strip=True)
-            break
-    
-    for sel in [".infoz", ".info"]:
-        info_div = soup.select_one(sel)
-        if info_div:
-            text = info_div.get_text(separator="\n", strip=True)
-            for line in text.split("\n"):
-                if ":" in line:
-                    key, _, value = line.partition(":")
-                    key_lower = key.strip().lower()
-                    value = value.strip()
-                    if "genre" in key_lower:
-                        info["genres"] = value
-                    elif "status" in key_lower:
-                        info["status"] = value
-                    elif "rating" in key_lower:
-                        info["rating"] = value
-                    elif "episode" in key_lower:
-                        info["total_episodes"] = value
-            break
-    
-    for sel in [".sinopsis", ".desc", ".summary"]:
-        sinop = soup.select_one(sel)
-        if sinop:
-            info["synopsis"] = sinop.get_text(strip=True)
-            break
-    
-    for sel in [".fotoanime img", "div.thumb img", ".image img"]:
-        img = soup.select_one(sel)
-        if img:
-            info["image"] = img.get("src", "")
-            break
-    
+    return _parse_anime_info(soup), _parse_episode_list(soup)
+
+
+def get_anime_info(anime_url: str) -> dict:
+    """
+    Ambil info lengkap dari halaman detail anime.
+    Returns: {title, japanese, score, producer, type, status, total_episodes, duration, release_date, studio, genres, synopsis, image}
+    """
+    info, _ = get_anime_detail(anime_url)
     return info
