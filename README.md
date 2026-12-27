@@ -10,11 +10,15 @@ CLI tool untuk streaming & download anime Sub Indo dari **Otakudesu** dan **Same
 
 ## Fitur
 
-- Multi-source: Otakudesu + Samehadaku
-- Stream langsung via mpv (direct MP4, tanpa yt-dlp pun jalan)
-- Download episode (yt-dlp / curl / wget)
+- Multi-source: Otakudesu + Samehadaku + Muse Indonesia
+- Browse **Ongoing / Rilisan Terbaru** langsung dari menu atau `anicli-id -o`
+- **Lanjut Nonton** (watch history otomatis tersimpan, `anicli-id -c`)
+- **Navigasi episode tanpa ulang** (`n` next, `p` prev, `m` ganti mirror, `d` download, `e` pilih episode lain, `a` ganti anime)
+- Auto-play kualitas default (bisa diatur di menu Pengaturan) + fallback `mpv + yt-dlp`
+- Download episode (`yt-dlp` / `curl` / `wget`)
 - Marathon mode — auto-play episode berurutan
-- Quick mode — langsung play dari command line
+- Self-update 1 perintah (`anicli-id --update`)
+- Discord Rich Presence otomatis
 - Tampilan CLI dengan Rich
 
 ## Instalasi
@@ -82,7 +86,7 @@ pip install -e .
 anicli-id
 ```
 
-Flow: Pilih source → Search → Pilih anime → Pilih episode → Play/Download
+Menu Utama: Cari judul · Browse Ongoing · Lanjut Nonton · Pengaturan · Update
 
 ### Quick Mode
 
@@ -91,17 +95,36 @@ anicli-id "frieren"                  # Play episode terbaru
 anicli-id "frieren" -e 10            # Play episode 10
 anicli-id "frieren" -d -e 10         # Download episode 10
 anicli-id "frieren" -d -e 5 -q 480p  # Download 480p
+anicli-id -o                         # Browse anime ongoing terbaru
+anicli-id -c                         # Lanjut nonton dari riwayat
+anicli-id --update                   # Update anicli-id ke versi terbaru
 ```
+
+### Navigasi Episode
+
+Setelah selesai menonton/download satu episode, kamu bisa langsung pindah tanpa mengulang dari awal:
+
+- `n` — Next episode
+- `p` — Previous episode
+- `m` — Ganti mirror / kualitas untuk episode ini
+- `d` — Download episode ini
+- `e` — Pilih episode lain / Marathon
+- `a` — Ganti anime dari hasil pencarian/ongoing
+- `0` — Kembali ke Menu Utama
+- `q` — Keluar
 
 ### Opsi CLI
 
 | Flag | Fungsi |
 |------|--------|
 | `-e`, `--episode` | Nomor episode |
+| `-o`, `--ongoing` | Browse daftar anime ongoing terbaru |
+| `-c`, `--continue` | Lanjut nonton dari riwayat tontonan |
 | `-d`, `--download` | Download mode |
 | `-q`, `--quality` | Kualitas: 360p / 480p / 720p / 1080p / best |
-| `-s`, `--source` | Source: otakudesu / samehadaku / all |
+| `-s`, `--source` | Source: otakudesu / samehadaku / muse_indonesia / all |
 | `-m`, `--marathon` | Marathon mode (auto-play) |
+| `--update` | Update `anicli-id` ke versi terbaru |
 | `-v`, `--version` | Tampilkan versi |
 
 ## Dependencies
@@ -121,13 +144,18 @@ anicli-id/
 ├── anicli_id/
 │   ├── __init__.py
 │   ├── __main__.py       # Entry point + argparse
-│   ├── cli.py            # Interface & flow logic
+│   ├── cli.py            # Interface, menu utama & navigasi episode
 │   ├── player.py         # mpv/yt-dlp playback & download
+│   ├── rpc.py            # Discord Rich Presence
 │   ├── sources.py        # Multi-source abstraction
+│   ├── storage.py        # Watch history & preferensi lokal
+│   ├── updater.py        # Self-updater (git / ZIP)
 │   └── scrapers/
 │       ├── __init__.py   # Source registry
 │       ├── otakudesu.py  # Otakudesu scraper
-│       └── samehadaku.py # Samehadaku scraper
+│       ├── samehadaku.py # Samehadaku scraper
+│       └── muse_indonesia.py
+├── install.bat
 ├── pyproject.toml
 └── README.md
 ```

@@ -16,6 +16,8 @@ from .sources import search_all, get_ongoing_all, get_episode_list, get_video_ur
 from .scrapers import list_sources
 from .player import play_video, play_multiple, download_video, check_mpv_installed, list_available_players
 from .rpc import discord_rpc
+from .storage import load_config, save_config, load_history, record_watch
+from .updater import run_update
 
 console = Console()
 
@@ -176,15 +178,17 @@ def select_source() -> str | None:
     return "all"
 
 
-def _pick_best_video(videos: list[dict]) -> int:
+def _pick_best_video(videos: list[dict], preferred_quality: str | None = None) -> int:
     """
-    Pilih indeks video terbaik untuk streaming.
-    Prioritas: direct_stream 720p > direct_stream 480p > direct lainnya > embed
+    Pilih indeks video terbaik untuk streaming berdasarkan preferensi kualitas.
+    Prioritas: direct_stream kualitas pilihan > direct lainnya > embed kualitas pilihan
     """
     if not videos:
         return 0
 
-    preferred = ["720p", "480p", "1080p", "360p"]
+    default_q = (preferred_quality or load_config().get("default_quality") or "720p").lower()
+    base_order = ["720p", "480p", "1080p", "360p"]
+    preferred = [default_q] + [q for q in base_order if q != default_q]
 
     for q in preferred:
         for i, v in enumerate(videos):
@@ -232,6 +236,132 @@ def _select_video_for_episode(videos: list[dict], preferred_vid: dict, vid_idx: 
     return videos[_pick_best_video(videos)]
 
 
+def print_history(history: list[dict]):
+    if not history:
+        console.print("\n[yellow]  Belum ada riwayat tontonan.[/yellow]\n")
+        return
+
+    table = Table(
+        title=f"Riwayat Tontonan · {len(history)} anime",
+        title_style="bold cyan",
+        show_header=True,
+        header_style="bold magenta",
+        border_style="cyan",
+    )
+    table.add_column("#", style="dim", width=4, justify="center")
+    table.add_column("Judul Anime", style="bold cyan", min_width=34, overflow="ellipsis")
+    table.add_column("Terakhir", style="green", justify="center")
+    table.add_column("Sumber", justify="center", min_width=12)
+
+    for i, item in enumerate(history, 1):
+        source_id = item.get("source", "?")
+        color = SOURCE_COLORS.get(source_id, "cyan")
+        last_ep = item.get("last_episode", 0)
+        total_ep = item.get("total_episodes", 0)
+        ep_label = f"Ep {last_ep}/{total_ep}" if total_ep else f"Ep {last_ep}"
+        table.add_row(
+            str(i),
+            item.get("title", "-"),
+            ep_label,
+            f"[{color}]{source_id.upper()}[/{color}]",
+        )
+
+    console.print(table)
+
+
+def flow_settings():
+    cfg = load_config()
+    while True:
+        auto_str = "[green]ON[/green]" if cfg.get("auto_play_best", True) else "[yellow]OFF[/yellow]"
+        qual_str = f"[cyan]{cfg.get('default_quality', '720p')}[/cyan]"
+        console.print("\n[bold cyan]Pengaturan[/bold cyan]")
+        console.print(f"  [cyan]1[/cyan] Auto-play kualitas terbaik (langsung putar tanpa tanya mirror): {auto_str}")
+        console.print(f"  [cyan]2[/cyan] Kualitas default: {qual_str}")
+        console.print("  [dim]0[/dim] Kembali ke Menu Utama")
+        console.print()
+
+        choice = Prompt.ask("Pilihan", choices=["1", "2", "0"], default="0")
+        if choice == "1":
+            cfg["auto_play_best"] = not cfg.get("auto_play_best", True)
+            save_config(cfg)
+            console.print("[green]Pengaturan disimpan.[/green]")
+        elif choice == "2":
+            q = Prompt.ask(
+                "Pilih kualitas default",
+                choices=["360p", "480p", "720p", "1080p"],
+                default=cfg.get("default_quality", "720p"),
+            )
+            cfg["default_quality"] = q
+            save_config(cfg)
+            console.print(f"[green]Kualitas default diubah ke {q}.[/green]")
+        else:
+            return
+
+
+def flow_continue(standalone: bool = True) -> str:
+    """
+    Lanjut nonton dari riwayat tontonan.
+    """
+    if standalone:
+        print_banner()
+        print_system_info()
+        if not check_mpv_installed():
+            console.print("\n[bold red]  mpv tidak terinstall![/bold red]")
+            console.print("[dim]Install: [cyan]sudo apt install mpv[/cyan][/dim]\n")
+            if not Confirm.ask("Lanjutkan tanpa mpv?"):
+                return "quit"
+
+    history = load_history()
+    if not history:
+        console.print("\n[yellow]  Belum ada riwayat tontonan.[/yellow]")
+        console.print("[dim]Tonton 1 episode dulu agar muncul di sini.[/dim]\n")
+        return "menu"
+
+    while True:
+        print_history(history)
+        console.print("[dim]Ketik 0 untuk kembali[/dim]")
+        valid = ["0"] + [str(i) for i in range(1, len(history) + 1)]
+        choice = IntPrompt.ask("Pilih nomor anime", default=1, choices=valid)
+        if choice == 0:
+            return "menu"
+
+        item = history[choice - 1]
+        src = item.get("source", "otakudesu")
+        anime_title = item["title"]
+        anime_url = item["url"]
+        last_ep = item.get("last_episode", 0)
+
+        console.print(f"\n[bold cyan]{anime_title}[/bold cyan] [dim](terakhir: Ep {last_ep})[/dim]")
+        with console.status("[bold green] Mengambil episode...[/bold green]"):
+            episodes = get_episode_list(src, anime_url)
+
+        if not episodes:
+            console.print("[yellow]  Gagal mengambil daftar episode.[/yellow]")
+            if standalone:
+                return "quit"
+            continue
+
+        target_ep = next((e for e in episodes if e["episode_num"] == last_ep + 1), None)
+        if not target_ep:
+            target_ep = next((e for e in episodes if e["episode_num"] == last_ep), episodes[-1])
+
+        console.print(f"[green]Melanjutkan ke Episode {target_ep['episode_num']}...[/green]")
+        nav = _episode_session_loop(
+            episodes,
+            anime_title,
+            src,
+            anime_url=anime_url,
+            allow_change_anime=len(history) > 1,
+            allow_main_menu=not standalone,
+            initial_ep=target_ep,
+            quick_mode=load_config().get("auto_play_best", True),
+        )
+        if nav == "change_anime":
+            history = load_history()
+            continue
+        return nav
+
+
 def flow_ongoing(source_id: str = "all", limit: int = 20):
     """
     Browse daftar anime ongoing / rilisan terbaru lalu lanjut ke flow pilih episode & play.
@@ -252,13 +382,16 @@ def flow_ongoing(source_id: str = "all", limit: int = 20):
         console.print("\n[yellow]  Tidak ada daftar anime ongoing dari source yang dipilih.[/yellow]\n")
         return
 
-    _flow_select_anime_and_play(results, table_title=f"Anime Ongoing · {len(results)} tersedia")
+    _flow_select_anime_and_play(
+        results,
+        table_title=f"Anime Ongoing · {len(results)} tersedia",
+        allow_main_menu=False,
+    )
 
 
 def flow_search_and_play():
     """
-    Flow utama interaktif:
-    Pilih Menu (Search / Ongoing) → Pilih Anime → Pilih Episode(s) → Pilih Kualitas → Play/Download
+    Flow utama interaktif dengan Menu Utama berulang (Search / Ongoing / Lanjut Nonton / Pengaturan / Update).
     """
     print_banner()
     print_system_info()
@@ -269,59 +402,117 @@ def flow_search_and_play():
         if not Confirm.ask("Lanjutkan tanpa mpv?"):
             return
 
-    console.print("\n[bold cyan]Menu Utama[/bold cyan]")
-    console.print("  [cyan]1[/cyan] [bold]Cari judul anime[/bold]")
-    console.print("  [green]2[/green] [bold]Browse Ongoing / Rilisan Terbaru[/bold]")
-    console.print()
-    menu_choice = Prompt.ask("Pilihan", choices=["1", "2"], default="1")
+    while True:
+        history = load_history()
+        cfg = load_config()
+        auto_label = "ON" if cfg.get("auto_play_best", True) else "OFF"
+        qual_label = cfg.get("default_quality", "720p")
 
-    if menu_choice == "2":
-        with console.status("[bold green] Mengambil daftar anime ongoing...[/bold green]"):
-            results = get_ongoing_all(source_id="all", limit=20)
-        if not results:
-            console.print("\n[yellow]  Gagal mengambil daftar ongoing.[/yellow]\n")
-            return
-        _flow_select_anime_and_play(results, table_title=f"Anime Ongoing · {len(results)} tersedia")
-        return
-
-    source_id = select_source()
-    if not source_id:
-        return
-
-    console.print("\n[bold] Cari anime[/bold]")
-    query = Prompt.ask("   Masukkan judul").strip()
-
-    if not query:
-        console.print("[yellow]Query kosong.[/yellow]")
-        return
-
-    discord_rpc.set_searching(query)
-    with console.status("[bold green] Mencari di semua sumber...[/bold green]"):
-        if source_id == "all":
-            results = search_all(query)
+        console.print("\n[bold cyan]Menu Utama[/bold cyan]")
+        console.print("  [cyan]1[/cyan] [bold]Cari judul anime[/bold]")
+        console.print("  [green]2[/green] [bold]Browse Ongoing / Rilisan Terbaru[/bold]")
+        if history:
+            last = history[0]
+            console.print(
+                f"  [yellow]3[/yellow] [bold]Lanjut Nonton[/bold] "
+                f"[dim]({last['title'][:32]} · Ep {last.get('last_episode', '?')})[/dim]"
+            )
         else:
-            from .scrapers import SOURCES
-            module = SOURCES[source_id]["module"]
-            results = module.search_anime(query)
-            for r in results:
-                r["source"] = source_id
+            console.print("  [yellow]3[/yellow] [bold]Lanjut Nonton[/bold] [dim](belum ada riwayat)[/dim]")
+        console.print(f"  [magenta]4[/magenta] [bold]Pengaturan[/bold] [dim](Auto-play: {auto_label} · {qual_label})[/dim]")
+        console.print("  [blue]u[/blue] [bold]Update anicli-id[/bold]")
+        console.print("  [dim]0[/dim] Keluar")
+        console.print()
 
-    _flow_select_anime_and_play(results)
+        menu_choice = Prompt.ask("Pilihan", choices=["1", "2", "3", "4", "u", "U", "0"], default="1").lower()
+
+        if menu_choice == "0":
+            console.print("[dim]Sampai jumpa![/dim]")
+            return
+
+        if menu_choice == "u":
+            run_update()
+            continue
+
+        if menu_choice == "4":
+            flow_settings()
+            continue
+
+        if menu_choice == "3":
+            nav = flow_continue(standalone=False)
+            if nav == "quit":
+                return
+            continue
+
+        if menu_choice == "2":
+            with console.status("[bold green] Mengambil daftar anime ongoing...[/bold green]"):
+                results = get_ongoing_all(source_id="all", limit=20)
+            if not results:
+                console.print("\n[yellow]  Gagal mengambil daftar ongoing.[/yellow]\n")
+                continue
+            nav = _flow_select_anime_and_play(
+                results,
+                table_title=f"Anime Ongoing · {len(results)} tersedia",
+                allow_main_menu=True,
+            )
+            if nav == "quit":
+                return
+            continue
+
+        source_id = select_source()
+        if not source_id:
+            continue
+
+        console.print("\n[bold] Cari anime[/bold] [dim](kosongkan untuk kembali)[/dim]")
+        query = Prompt.ask("   Masukkan judul", default="").strip()
+
+        if not query:
+            continue
+
+        discord_rpc.set_searching(query)
+        with console.status("[bold green] Mencari di semua sumber...[/bold green]"):
+            if source_id == "all":
+                results = search_all(query)
+            else:
+                from .scrapers import SOURCES
+                module = SOURCES[source_id]["module"]
+                results = module.search_anime(query)
+                for r in results:
+                    r["source"] = source_id
+
+        if not results:
+            print_search_results(results)
+            continue
+
+        nav = _flow_select_anime_and_play(results, allow_main_menu=True)
+        if nav == "quit":
+            return
 
 
-def _flow_select_anime_and_play(results: list[dict], table_title: str | None = None):
+def _flow_select_anime_and_play(
+    results: list[dict],
+    table_title: str | None = None,
+    allow_main_menu: bool = True,
+) -> str:
     if not results:
         print_search_results(results, title=table_title)
-        return
+        return "menu"
 
     while True:
         print_search_results(results, title=table_title)
+        if allow_main_menu:
+            console.print("[dim]Ketik 0 untuk kembali ke Menu Utama[/dim]")
+        else:
+            console.print("[dim]Ketik 0 untuk keluar[/dim]")
         console.print()
+        valid = ["0"] + [str(i) for i in range(1, len(results) + 1)]
         choice = IntPrompt.ask(
             "Pilih nomor anime",
             default=1,
-            choices=[str(i) for i in range(1, len(results) + 1)],
+            choices=valid,
         )
+        if choice == 0:
+            return "menu" if allow_main_menu else "quit"
 
         selected = results[choice - 1]
         src = selected.get("source", "otakudesu")
@@ -337,21 +528,29 @@ def _flow_select_anime_and_play(results: list[dict], table_title: str | None = N
             print_episode_list(episodes, anime_title)
             if len(results) > 1 and Confirm.ask("Pilih anime lain?", default=True):
                 continue
-            return
+            return "menu" if allow_main_menu else "quit"
 
-        nav = _episode_session_loop(episodes, anime_title, src, allow_change_anime=len(results) > 1)
+        nav = _episode_session_loop(
+            episodes,
+            anime_title,
+            src,
+            anime_url=selected["url"],
+            allow_change_anime=len(results) > 1,
+            allow_main_menu=allow_main_menu,
+        )
         if nav != "change_anime":
-            return
+            return nav
 
 
 def _prompt_post_episode_nav(
     episodes: list[dict],
     current_ep_num: int | None,
     allow_change_anime: bool = True,
+    allow_main_menu: bool = True,
 ) -> tuple[str, dict | None]:
     """
-    Menu navigasi setelah selesai memutar/download/batal agar bisa langsung ganti episode
-    tanpa mengulang dari awal.
+    Menu navigasi setelah selesai memutar/download/batal agar bisa langsung ganti episode,
+    ganti mirror, download, atau kembali ke menu utama tanpa mengulang dari awal.
     Returns: (action, target_ep_or_None)
     """
     ep_index = None
@@ -361,6 +560,7 @@ def _prompt_post_episode_nav(
                 ep_index = idx
                 break
 
+    current_ep = episodes[ep_index] if ep_index is not None else None
     next_ep = episodes[ep_index + 1] if ep_index is not None and ep_index + 1 < len(episodes) else None
     prev_ep = episodes[ep_index - 1] if ep_index is not None and ep_index > 0 else None
 
@@ -372,11 +572,18 @@ def _prompt_post_episode_nav(
     if prev_ep:
         console.print(f"  [yellow]p[/yellow] Prev episode (Ep {prev_ep['episode_num']})")
         choices.append("p")
-    console.print("  [cyan]e[/cyan] Pilih episode lain")
+    if current_ep:
+        console.print(f"  [blue]m[/blue] Ganti mirror / kualitas (Ep {current_ep['episode_num']})")
+        console.print(f"  [blue]d[/blue] Download Ep {current_ep['episode_num']}")
+        choices.extend(["m", "d"])
+    console.print("  [cyan]e[/cyan] Pilih episode lain / Marathon")
     choices.append("e")
     if allow_change_anime:
         console.print("  [magenta]a[/magenta] Ganti anime")
         choices.append("a")
+    if allow_main_menu:
+        console.print("  [dim]0[/dim] Kembali ke Menu Utama")
+        choices.append("0")
     console.print("  [dim]q[/dim] Keluar")
     choices.append("q")
 
@@ -387,6 +594,10 @@ def _prompt_post_episode_nav(
         return ("episode", next_ep)
     if nav == "p" and prev_ep:
         return ("episode", prev_ep)
+    if nav == "m" and current_ep:
+        return ("mirror", current_ep)
+    if nav == "d" and current_ep:
+        return ("download_ep", current_ep)
     return (nav, None)
 
 
@@ -394,13 +605,17 @@ def _episode_session_loop(
     episodes: list[dict],
     anime_title: str,
     src: str,
+    anime_url: str = "",
     allow_change_anime: bool = True,
+    allow_main_menu: bool = True,
     initial_ep: dict | None = None,
     quick_mode: bool = False,
 ) -> str:
     video_cache: dict[str, list[dict]] = {}
     ep_numbers = [ep["episode_num"] for ep in episodes]
     direct_ep = initial_ep
+    force_prompt = False
+    direct_download = False
     show_list = initial_ep is None
 
     def _fetch_videos(ep_item: dict) -> list[dict]:
@@ -415,6 +630,8 @@ def _episode_session_loop(
 
     while True:
         last_ep_num = None
+        cfg = load_config()
+        auto_play_best = cfg.get("auto_play_best", True)
 
         if direct_ep is not None:
             mode = "1"
@@ -428,14 +645,20 @@ def _episode_session_loop(
             console.print("\n[bold] Pilih Mode[/bold]")
             console.print("  [cyan]1[/cyan]. Nonton 1 episode")
             console.print("  [yellow]M[/yellow]. Marathon / Auto-play (nonton berurutan)")
+            console.print("  [dim]0[/dim]. Kembali")
             console.print()
 
-            mode = Prompt.ask("Pilih", choices=["1", "m", "M"], default="1").lower()
+            mode = Prompt.ask("Pilih", choices=["1", "m", "M", "0"], default="1").lower()
+            if mode == "0":
+                return "change_anime" if allow_change_anime else ("menu" if allow_main_menu else "quit")
+
             start_ep = episodes[-1]["episode_num"]
 
             if mode == "1":
-                console.print(f"\n[dim]Tersedia: Ep {ep_numbers[0]} – {ep_numbers[-1]}[/dim]")
+                console.print(f"\n[dim]Tersedia: Ep {ep_numbers[0]} – {ep_numbers[-1]} (0 untuk kembali)[/dim]")
                 ep_choice = IntPrompt.ask("Nomor episode", default=start_ep)
+                if ep_choice == 0:
+                    continue
 
                 selected_eps = []
                 for ep in episodes:
@@ -478,10 +701,15 @@ def _episode_session_loop(
             first_videos = selected_videos[0]["videos"]
             last_ep_num = selected_videos[-1]["ep"]["episode_num"]
 
-            if quick_mode and mode == "1":
+            if direct_download:
+                vid_choice = _pick_best_video(first_videos) + 1
+                action = "download"
+                direct_download = False
+            elif (quick_mode or auto_play_best) and mode == "1" and not force_prompt:
                 vid_choice = _pick_best_video(first_videos) + 1
                 action = "play"
             else:
+                force_prompt = False
                 print_video_options(first_videos)
                 console.print()
                 default_video_idx = _pick_best_video(first_videos)
@@ -511,6 +739,8 @@ def _episode_session_loop(
                 ep_title = first["title"]
                 play_title = f"{anime_title} - {ep_title}"
                 discord_rpc.set_watching(anime_title, first["ep"]["episode_num"], src)
+                if anime_url:
+                    record_watch(anime_title, anime_url, src, first["ep"]["episode_num"], len(episodes))
                 needs_ytdlp = vid.get("source") != "direct_stream"
 
                 ok = play_video(stream_url, quality=vid["quality"], title=play_title, use_ytdlp=needs_ytdlp, audio_url=vid.get("audio_url", ""))
@@ -539,6 +769,8 @@ def _episode_session_loop(
                     needs_ytdlp = vid.get("source") != "direct_stream"
                     video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp))
 
+                if anime_url and selected_videos:
+                    record_watch(anime_title, anime_url, src, selected_videos[-1]["ep"]["episode_num"], len(episodes))
                 play_multiple(video_list, title_prefix=anime_title)
 
             elif action == "download":
@@ -569,15 +801,26 @@ def _episode_session_loop(
             episodes,
             last_ep_num,
             allow_change_anime=allow_change_anime,
+            allow_main_menu=allow_main_menu,
         )
         if nav == "episode" and target_ep:
             direct_ep = target_ep
+            continue
+        if nav == "mirror" and target_ep:
+            direct_ep = target_ep
+            force_prompt = True
+            continue
+        if nav == "download_ep" and target_ep:
+            direct_ep = target_ep
+            direct_download = True
             continue
         if nav == "e":
             quick_mode = False
             continue
         if nav == "a" and allow_change_anime:
             return "change_anime"
+        if nav == "0" and allow_main_menu:
+            return "menu"
         return "quit"
 
 
@@ -638,7 +881,9 @@ def flow_quick_play(anime_query: str, episode_num: int | None = None, source_fil
         episodes,
         anime_title,
         src,
+        anime_url=selected["url"],
         allow_change_anime=False,
+        allow_main_menu=False,
         initial_ep=ep,
         quick_mode=True,
     )

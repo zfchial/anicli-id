@@ -79,7 +79,13 @@ echo mpv already available.
 :mpv_after
 
 echo [4/6] Getting source
-if exist "%INSTALL_DIR%\.git" goto :source_done
+if exist "%INSTALL_DIR%\.git" (
+  if defined GIT (
+    echo Existing git install found. Updating to latest version.
+    "!GIT!" -C "%INSTALL_DIR%" pull --ff-only
+  )
+  goto :source_done
+)
 if not exist "%INSTALL_DIR%" mkdir "%INSTALL_DIR%"
 pushd "%INSTALL_DIR%"
 set "EMPTY="
@@ -119,6 +125,7 @@ set "PATH=%VENV%\Scripts;%PATH%"
 if not exist "%USERPROFILE%\Desktop" mkdir "%USERPROFILE%\Desktop"
 set "LAUNCHER=%USERPROFILE%\Desktop\anicli-id.bat"
 > "%LAUNCHER%" echo @echo off
+>> "%LAUNCHER%" echo if exist "%LOCALAPPDATA%\anicli-id-tools\mpv" set "PATH=%LOCALAPPDATA%\anicli-id-tools\mpv;%%PATH%%"
 >> "%LAUNCHER%" echo call "%VENV%\Scripts\anicli-id.exe" %%*
 echo Launcher: !LAUNCHER!
 "%VENV%\Scripts\anicli-id.exe" --version
