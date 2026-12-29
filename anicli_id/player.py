@@ -16,6 +16,39 @@ from rich.panel import Panel
 
 console = Console()
 
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+
+def _resolve_referer(url: str, referer: str = "") -> str:
+    if referer:
+        return referer
+    url_lower = (url or "").lower()
+    if "otakudesu" in url_lower or "desustream" in url_lower:
+        return "https://otakudesu.host/"
+    if "samehadaku" in url_lower:
+        return "https://samehadaku.li/"
+    return ""
+
+
+def _is_likely_direct_stream(url: str) -> bool:
+    url_lower = (url or "").lower()
+    return any(
+        token in url_lower
+        for token in (
+            ".mp4",
+            ".m3u8",
+            ".webm",
+            ".mkv",
+            ".ts",
+            "googlevideo",
+            "videoplayback",
+            "/api/file/",
+        )
+    )
+
 
 def _print_now_playing(title: str, quality: str, mode: str):
     body = (
@@ -44,16 +77,27 @@ def check_ytdlp_installed() -> bool:
     return shutil.which("yt-dlp") is not None
 
 
-def play_video(url: str, quality: str = "", title: str = "", use_ytdlp: bool = True, audio_url: str = "") -> bool:
+def play_video(
+    url: str,
+    quality: str = "",
+    title: str = "",
+    use_ytdlp: bool = True,
+    audio_url: str = "",
+    referer: str = "",
+) -> bool:
     """
     Putar video menggunakan mpv.
     
     Jika use_ytdlp=True dan yt-dlp tersedia, gunakan mpv + yt-dlp 
     (direkomendasikan untuk link yang dilindungi/redirect).
-    Jika tidak, coba direct stream ke mpv.
+    Jika tidak, coba direct stream ke mpv, dengan fallback dua arah jika memungkinkan.
     
     Returns True jika berhasil, False jika gagal.
     """
+    if not url or not str(url).strip():
+        print("\n[ERROR] URL video kosong!")
+        return False
+
     if not check_mpv_installed():
         print("\n[ERROR] mpv tidak ditemukan!")
         print("  Install dulu:")
@@ -65,17 +109,27 @@ def play_video(url: str, quality: str = "", title: str = "", use_ytdlp: bool = T
         return False
 
     if use_ytdlp and not audio_url and check_ytdlp_installed():
-        if _play_with_ytdlp(url, quality, title):
+        if _play_with_ytdlp(url, quality, title, referer=referer):
             return True
-        print("       Mencoba fallback ke direct stream...")
+        if _is_likely_direct_stream(url):
+            print("       Mencoba fallback ke direct stream...")
+            return _play_direct(url, quality, title, audio_url, referer=referer)
+        return False
 
-    return _play_direct(url, quality, title, audio_url)
+    if _play_direct(url, quality, title, audio_url, referer=referer):
+        return True
+
+    if not audio_url and check_ytdlp_installed():
+        print("       Mencoba fallback ke mpv + yt-dlp...")
+        return _play_with_ytdlp(url, quality, title, referer=referer)
+
+    return False
 
 
 def play_multiple(video_list: list[tuple], title_prefix: str = "") -> bool:
     """
     Putar MULTIPLE video berurutan (auto-play mode).
-    video_list: list of (url, quality, title, use_ytdlp[, audio_url])
+    video_list: list of (url, quality, title, use_ytdlp[, audio_url[, referer]])
     Setelah satu video selesai, langsung play video berikutnya.
     Pengguna bisa menekan Ctrl+C untuk stop auto-play.
     """
@@ -90,12 +144,21 @@ def play_multiple(video_list: list[tuple], title_prefix: str = "") -> bool:
         title = item[2]
         use_ytdlp = item[3] if len(item) > 3 else True
         audio_url = item[4] if len(item) > 4 else ""
+        referer = item[5] if len(item) > 5 else ""
         
         full_title = f"{title_prefix} - {title}" if title_prefix else title
         console.print(f"\n[cyan]  [{i}/{total}] {full_title}[/cyan]")
         
         try:
-            success = play_video(url, quality=quality, title=full_title, use_ytdlp=use_ytdlp, audio_url=audio_url)
+            play_kwargs = {
+                "quality": quality,
+                "title": full_title,
+                "use_ytdlp": use_ytdlp,
+                "audio_url": audio_url,
+            }
+            if referer:
+                play_kwargs["referer"] = referer
+            success = play_video(url, **play_kwargs)
             if not success:
                 console.print(f"[yellow]  Gagal memutar episode {i}. Skip ke berikutnya...[/yellow]")
         except KeyboardInterrupt:
@@ -106,19 +169,23 @@ def play_multiple(video_list: list[tuple], title_prefix: str = "") -> bool:
     return True
 
 
-def _play_with_ytdlp(url: str, quality: str = "", title: str = "") -> bool:
+def _play_with_ytdlp(url: str, quality: str = "", title: str = "", referer: str = "") -> bool:
     display_title = title or "Anime"
+    effective_referer = _resolve_referer(url, referer)
     
     fmt = _get_ytdlp_format(quality)
     cmd = [
         "mpv",
         f"--title={display_title}",
         "--force-window=immediate",
+        f"--user-agent={DEFAULT_USER_AGENT}",
         "--ytdl",
         f"--ytdl-format={fmt}",
+        f"--ytdl-raw-options-append=user-agent={DEFAULT_USER_AGENT}",
     ]
-    if "otakudesu" in url or "desustream" in url:
-        cmd.append("--referrer=https://otakudesu.host/")
+    if effective_referer:
+        cmd.append(f"--referrer={effective_referer}")
+        cmd.append(f"--ytdl-raw-options-append=referer={effective_referer}")
     cmd.extend(["--", url])
 
     _print_now_playing(display_title, quality or "auto", "mpv + yt-dlp")
@@ -134,21 +201,27 @@ def _play_with_ytdlp(url: str, quality: str = "", title: str = "") -> bool:
         return False
 
 
-def _play_direct(url: str, quality: str = "", title: str = "", audio_url: str = "") -> bool:
+def _play_direct(
+    url: str,
+    quality: str = "",
+    title: str = "",
+    audio_url: str = "",
+    referer: str = "",
+) -> bool:
     display_title = title or "Anime"
+    effective_referer = _resolve_referer(url, referer)
     
     cmd = [
         "mpv",
         f"--title={display_title}",
         "--force-window=immediate",
-        "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        f"--user-agent={DEFAULT_USER_AGENT}",
     ]
+    if effective_referer:
+        cmd.append(f"--referrer={effective_referer}")
     if audio_url:
         cmd.append(f"--audio-file={audio_url}")
     cmd.extend(["--", url])
-
-    if "otakudesu" in url or "desustream" in url:
-        cmd[4:4] = ["--referrer=https://otakudesu.host/"]
 
     _print_now_playing(display_title, quality or "default", "Direct stream")
 
@@ -176,30 +249,40 @@ def _get_ytdlp_format(quality: str) -> str:
     elif "480" in q_lower:
         return "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
     elif "360" in q_lower:
-        return "worst"
+        return "bestvideo[height<=360]+bestaudio/best[height<=360]/best"
     else:
         return "best"
 
 
-def download_video(url: str, output_path: str | None = None, title: str = "", quality: str = "") -> bool:
+def download_video(
+    url: str,
+    output_path: str | None = None,
+    title: str = "",
+    quality: str = "",
+    referer: str = "",
+) -> bool:
     """
     Download video.
     Priority: yt-dlp > curl > wget
     
     Returns True jika berhasil.
     """
+    if not url or not str(url).strip():
+        print("[ERROR] URL download kosong!")
+        return False
+
     if not output_path:
         safe_title = sanitize_filename(title or "anime_episode")
         output_path = f"./{safe_title}.mp4"
 
     if check_ytdlp_installed():
-        return _download_with_ytdlp(url, output_path, quality)
+        return _download_with_ytdlp(url, output_path, quality, referer=referer)
 
     if shutil.which("curl"):
-        return _download_curl(url, output_path)
+        return _download_curl(url, output_path, referer=referer)
 
     if shutil.which("wget"):
-        return _download_wget(url, output_path)
+        return _download_wget(url, output_path, referer=referer)
 
     print("[ERROR] Tidak ada downloader yang tersedia!")
     print("  Install salah satu: yt-dlp (recommended), curl, atau wget")
@@ -207,16 +290,25 @@ def download_video(url: str, output_path: str | None = None, title: str = "", qu
     return False
 
 
-def _download_with_ytdlp(url: str, output_path: str, quality: str = "") -> bool:
+def _download_with_ytdlp(
+    url: str,
+    output_path: str,
+    quality: str = "",
+    referer: str = "",
+) -> bool:
     fmt = _get_ytdlp_format(quality)
+    effective_referer = _resolve_referer(url, referer)
     
     cmd = [
         "yt-dlp",
         "-o", output_path,
         "--format", fmt,
         "--no-playlist",
-        url,
+        "--user-agent", DEFAULT_USER_AGENT,
     ]
+    if effective_referer:
+        cmd.extend(["--referer", effective_referer])
+    cmd.append(url)
 
     print(f"\n Mendownload: {output_path}")
     print(f"   Format: {quality or 'best'}")
@@ -238,16 +330,17 @@ def _download_with_ytdlp(url: str, output_path: str, quality: str = "") -> bool:
         return False
 
 
-def _download_curl(url: str, output_path: str) -> bool:
+def _download_curl(url: str, output_path: str, referer: str = "") -> bool:
+    effective_referer = _resolve_referer(url, referer)
     cmd = [
         "curl",
         "-L",           # Follow redirects
         "-o", output_path,
-        "-H", "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+        "-H", f"User-Agent: {DEFAULT_USER_AGENT}",
         "--progress-bar",
     ]
-    if "otakudesu" in url or "desustream" in url:
-        cmd.extend(["-H", "Referer: https://otakudesu.host/"])
+    if effective_referer:
+        cmd.extend(["-H", f"Referer: {effective_referer}"])
     cmd.append(url)
 
     print(f"\n Mendownload (curl): {output_path}")
@@ -260,14 +353,15 @@ def _download_curl(url: str, output_path: str) -> bool:
         return False
 
 
-def _download_wget(url: str, output_path: str) -> bool:
+def _download_wget(url: str, output_path: str, referer: str = "") -> bool:
+    effective_referer = _resolve_referer(url, referer)
     cmd = [
         "wget",
         "-O", output_path,
-        "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
+        f"--user-agent={DEFAULT_USER_AGENT}",
     ]
-    if "otakudesu" in url or "desustream" in url:
-        cmd.append("--referer=https://otakudesu.host/")
+    if effective_referer:
+        cmd.append(f"--referer={effective_referer}")
     cmd.append(url)
 
     print(f"\n Mendownload (wget): {output_path}")

@@ -169,3 +169,125 @@ def test_sources_search_by_source_single_and_all():
         all_res = sources.search_by_source("frieren", source_id="all", limit=10)
         assert len(all_res) == 2
         assert {r["source"] for r in all_res} == {"otakudesu", "samehadaku"}
+
+
+def test_otakudesu_resolve_embed_handles_protocol_relative_escaped_googlevideo_and_nested_iframe():
+    # Protocol-relative URL -> nested iframe -> JSON-escaped googlevideo URL
+    outer_html = '<html><body><iframe src="//player.example/inner?id=1"></iframe></body></html>'
+    inner_html = (
+        '<script>var cfg = {"file":"https:\\/\\/rr1---sn.googlevideo.com\\/videoplayback?id=abc&itag=22"};</script>'
+    )
+
+    resp_outer = MagicMock(status_code=200, text=outer_html, url="https://desustream.com/embed/1")
+    resp_inner = MagicMock(status_code=200, text=inner_html, url="https://player.example/inner?id=1")
+
+    fake_session = MagicMock()
+    fake_session.headers = {}
+    fake_session.get.side_effect = [resp_outer, resp_inner]
+
+    with patch("anicli_id.scrapers.otakudesu.requests.Session", return_value=fake_session):
+        resolved_url, ref = otakudesu._resolve_embed("//desustream.com/embed/1", referer="https://otakudesu.host/ep/1/")
+
+    assert resolved_url == "https://rr1---sn.googlevideo.com/videoplayback?id=abc&itag=22"
+    assert ref == "https://player.example/"
+    assert fake_session.get.call_args_list[0][0][0] == "https://desustream.com/embed/1"
+    assert fake_session.get.call_args_list[1][0][0] == "https://player.example/inner?id=1"
+
+
+def test_otakudesu_resolve_pixeldrain_and_protocol_relative_resolve_stream_url():
+    assert otakudesu.resolve_stream_url("//pixeldrain.com/u/AbCdEf12") == "https://pixeldrain.com/api/file/AbCdEf12"
+    assert otakudesu.resolve_stream_url("   ") is None
+    assert otakudesu.resolve_stream_url("about:blank") is None
+
+
+def test_otakudesu_pembed_fallback_classifies_direct_stream_and_sets_referer():
+    ep_html = '<html><body><div id="pembed"><iframe src="//desustream.com/dstream/123"></iframe></div></body></html>'
+    ep_resp = MagicMock(status_code=200, text=ep_html)
+    ep_resp.raise_for_status = MagicMock()
+
+    fake_session = MagicMock()
+    fake_session.headers = {}
+    fake_session.get.return_value = ep_resp
+
+    with (
+        patch("anicli_id.scrapers.otakudesu.requests.Session", return_value=fake_session),
+        patch(
+            "anicli_id.scrapers.otakudesu._resolve_embed",
+            return_value=("https://cdn.example/video.mp4?token=1", "https://desustream.com/"),
+        ),
+    ):
+        videos = otakudesu.get_video_urls("https://otakudesu.host/episode/frieren-1/")
+
+    assert len(videos) == 1
+    assert videos[0]["source"] == "direct_stream"
+    assert videos[0]["url"] == "https://cdn.example/video.mp4?token=1"
+    assert videos[0]["embed_url"] == "https://desustream.com/dstream/123"
+    assert videos[0]["referer"] == "https://desustream.com/"
+
+
+def test_samehadaku_get_video_urls_uses_player_ajax_and_ignores_json_ld():
+    ep_html = """
+    <html>
+      <head>
+        <script type="application/ld+json">{"@type":"Article","url":"https://samehadaku.li/not-a-video/"}</script>
+        <script>var meta = {"url": "https://samehadaku.li/random-page/"};</script>
+      </head>
+      <body>
+        <div class="east_player_option" data-post="123" data-nume="1" data-type="schtml">Pixeldrain 720p</div>
+        <div class="download-eps">
+          <a href="https://mega.nz/file/abc123">Mega 720p</a>
+        </div>
+      </body>
+    </html>
+    """
+    ep_resp = MagicMock(status_code=200, text=ep_html)
+    ep_resp.raise_for_status = MagicMock()
+
+    ajax_resp = MagicMock(
+        status_code=200,
+        text='<iframe src="//pixeldrain.com/u/XyZ789"></iframe>',
+    )
+
+    fake_session = MagicMock()
+    fake_session.headers = {}
+    fake_session.cookies.get_dict.return_value = {"cf": "ok"}
+    fake_session.get.return_value = ep_resp
+    fake_session.post.return_value = ajax_resp
+
+    with patch("anicli_id.scrapers.samehadaku.requests.Session", return_value=fake_session):
+        videos = samehadaku.get_video_urls("https://samehadaku.li/frieren-episode-1/")
+
+    # JSON-LD & random meta "url" must NOT appear
+    urls = [v["url"] for v in videos]
+    assert "https://samehadaku.li/not-a-video/" not in urls
+    assert "https://samehadaku.li/random-page/" not in urls
+
+    # player_ajax pixeldrain direct stream comes BEFORE download_link
+    assert len(videos) == 2
+    assert videos[0]["source"] == "direct_stream"
+    assert videos[0]["url"] == "https://pixeldrain.com/api/file/XyZ789"
+    assert videos[0]["quality"] == "720p"
+    assert videos[0]["referer"] == "https://pixeldrain.com/"
+    assert videos[1]["source"] == "download_link"
+    assert "mega.nz" in videos[1]["url"]
+
+
+def test_otakudesu_extract_direct_url_handles_html_entities_and_unicode_escapes():
+    # Simulates Inertia data-page attribute (&quot;) like filedon.co and Blogger \u0026
+    filedon_html = (
+        '<div id="app" data-page="{&quot;props&quot;:{&quot;ziggy&quot;:{&quot;url&quot;:&quot;https://filedon.co&quot;},'
+        '&quot;video&quot;:&quot;https:\\/\\/cdn.filedon.co\\/stream\\/ep1.mp4?tok=1&amp;exp=2&quot;}}"></div>'
+    )
+    assert (
+        otakudesu._extract_direct_url_from_html(filedon_html, "https://filedon.co/embed/1")
+        == "https://cdn.filedon.co/stream/ep1.mp4?tok=1&exp=2"
+    )
+
+    blogger_html = (
+        '<div data-cfg="[&quot;https://youtube.googleapis.com/iframe_api&quot;,'
+        '[&quot;https://rr1---sn.googlevideo.com/videoplayback?id=abc\\u0026itag=18&quot;]]"></div>'
+    )
+    assert (
+        otakudesu._extract_direct_url_from_html(blogger_html, "https://www.blogger.com/video.g")
+        == "https://rr1---sn.googlevideo.com/videoplayback?id=abc&itag=18"
+    )

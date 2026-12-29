@@ -192,3 +192,82 @@ def test_download_curl_and_wget_referer_only_for_otakudesu_or_desustream():
         player._download_wget("https://otakudesu.host/video.mp4", "/tmp/v.mp4")
         wcmd_ota = mock_run.call_args[0][0]
         assert any("otakudesu.host" in arg for arg in wcmd_ota)
+
+
+def test_player_forwards_referer_and_user_agent_to_mpv_and_ytdlp():
+    ok_res = MagicMock(returncode=0)
+
+    with patch("anicli_id.player.subprocess.run", return_value=ok_res) as mock_run:
+        ok = player._play_with_ytdlp(
+            "https://vidhide.example/e/123",
+            quality="360p",
+            title="Ep 1",
+            referer="https://desustream.com/",
+        )
+        assert ok is True
+        cmd = mock_run.call_args[0][0]
+        assert "--ytdl-format=bestvideo[height<=360]+bestaudio/best[height<=360]/best" in cmd
+        assert "--referrer=https://desustream.com/" in cmd
+        assert "--ytdl-raw-options-append=referer=https://desustream.com/" in cmd
+        assert any(arg.startswith("--user-agent=Mozilla/5.0") for arg in cmd)
+        assert any(arg.startswith("--ytdl-raw-options-append=user-agent=Mozilla/5.0") for arg in cmd)
+
+        ok_direct = player._play_direct(
+            "https://cdn.example/video.mp4",
+            quality="720p",
+            title="Ep 1",
+            referer="https://player.example/",
+        )
+        assert ok_direct is True
+        dcmd = mock_run.call_args[0][0]
+        assert "--referrer=https://player.example/" in dcmd
+
+        ok_dl = player._download_with_ytdlp(
+            "https://vidhide.example/e/123",
+            "/tmp/ep1.mp4",
+            quality="720p",
+            referer="https://desustream.com/",
+        )
+        assert ok_dl is True
+        dlcmd = mock_run.call_args[0][0]
+        assert "--referer" in dlcmd and "https://desustream.com/" in dlcmd
+        assert "--user-agent" in dlcmd
+
+
+def test_player_bidirectional_fallback_and_no_double_launch_on_html():
+    with (
+        patch("anicli_id.player.check_mpv_installed", return_value=True),
+        patch("anicli_id.player.check_ytdlp_installed", return_value=True),
+        patch("anicli_id.player._play_direct", return_value=False) as mock_direct,
+        patch("anicli_id.player._play_with_ytdlp", return_value=True) as mock_ytdlp,
+    ):
+        # direct -> yt-dlp fallback succeeds
+        assert player.play_video("https://cdn.example/stream.m3u8", use_ytdlp=False, referer="https://ref/") is True
+        mock_direct.assert_called_once()
+        mock_ytdlp.assert_called_once()
+
+    with (
+        patch("anicli_id.player.check_mpv_installed", return_value=True),
+        patch("anicli_id.player.check_ytdlp_installed", return_value=True),
+        patch("anicli_id.player._play_direct", return_value=False) as mock_direct,
+        patch("anicli_id.player._play_with_ytdlp", return_value=False) as mock_ytdlp,
+    ):
+        # yt-dlp fails on HTML embed page -> must NOT double-launch _play_direct
+        assert player.play_video("https://vidhide.example/e/abc", use_ytdlp=True) is False
+        mock_ytdlp.assert_called_once()
+        mock_direct.assert_not_called()
+
+    # Empty URL fails cleanly without invoking mpv
+    assert player.play_video("") is False
+
+
+def test_rank_videos_deprioritizes_unplayable_download_hosts():
+    videos = [
+        {"quality": "720p", "source": "download_link", "url": "https://mega.nz/file/123"},
+        {"quality": "480p", "source": "embed_stream", "url": "https://vidhide.example/e/480"},
+        {"quality": "720p", "source": "embed_stream", "url": "https://vidhide.example/e/720"},
+        {"quality": "480p", "source": "direct_stream", "url": "https://cdn.example/480.mp4"},
+    ]
+    ranked = cli._rank_videos(videos, preferred_quality="720p")
+    assert ranked == [3, 2, 1, 0]
+    assert cli._pick_best_video(videos, preferred_quality="720p") == 3

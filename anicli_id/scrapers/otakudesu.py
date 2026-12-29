@@ -22,9 +22,11 @@ Struktur HTML Otakudesu (terbaru):
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
@@ -341,6 +343,125 @@ def get_episode_list(anime_url: str) -> list[dict]:
 
 AJAX_URL = f"{BASE_URL}/wp-admin/admin-ajax.php"
 
+UNPLAYABLE_HOST_DOMAINS = (
+    "mega.nz",
+    "megadrive",
+    "mediafire.com",
+    "acefile.co",
+    "gofile.io",
+    "zippyshare",
+    "kfiles",
+)
+
+EMBED_RESOLVE_DOMAINS = (
+    "desustream",
+    "desudrive",
+    "pixeldrain",
+    "pdrain",
+    "odvidhide",
+    "vidhide",
+    "filedon",
+    "blogger.com",
+    "mp4upload",
+    "yourupload",
+    "ondesu",
+    "odstream",
+)
+
+IFRAME_NOISE_PATTERNS = (
+    "facebook.com",
+    "twitter.com",
+    "google-analytics",
+    "googletagmanager",
+    "doubleclick",
+    "disqus.com",
+    "histats.com",
+)
+
+
+def _normalize_url(url: str, base_url: str = BASE_URL) -> str:
+    if not url:
+        return ""
+    cleaned = url.strip()
+    if not cleaned or cleaned.lower() in ("about:blank", "#") or cleaned.lower().startswith("javascript:"):
+        return ""
+    if cleaned.startswith("//"):
+        return "https:" + cleaned
+    if cleaned.startswith("/"):
+        return urljoin(base_url.rstrip("/") + "/", cleaned)
+    return cleaned
+
+
+def _origin_referer(url: str, fallback: str = BASE_URL + "/") -> str:
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}/"
+    except Exception:
+        pass
+    return fallback
+
+
+def _is_direct_stream_url(url: str) -> bool:
+    if not url:
+        return False
+    u = url.lower()
+    return (
+        "googlevideo" in u
+        or "videoplayback" in u
+        or u.endswith(".mp4")
+        or ".mp4?" in u
+        or ".m3u8" in u
+        or "/api/file/" in u
+    )
+
+
+def _is_unplayable_host(url: str) -> bool:
+    u = (url or "").lower()
+    return any(domain in u for domain in UNPLAYABLE_HOST_DOMAINS)
+
+
+def _resolve_pixeldrain_url(url: str) -> tuple[str, str] | None:
+    match = re.search(r"https?://(?:www\.)?pixeldrain\.(?:com|net|dev)/u/([A-Za-z0-9_-]+)", url, re.IGNORECASE)
+    if match:
+        file_id = match.group(1)
+        return f"https://pixeldrain.com/api/file/{file_id}", "https://pixeldrain.com/"
+    return None
+
+
+def _extract_direct_url_from_html(html: str, base_url: str) -> str | None:
+    if not html:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    source = soup.select_one("video source[src]")
+    if source:
+        src = _normalize_url(source.get("src", ""), base_url)
+        if src.startswith("http"):
+            return src
+    for tag in soup.find_all("video"):
+        src = _normalize_url(tag.get("src", ""), base_url)
+        if src.startswith("http"):
+            return src
+
+    unescaped = (
+        html_lib.unescape(html)
+        .replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("\\u003d", "=")
+    )
+    patterns = [
+        r'https?://[^\s"\'<>\\,\]]*googlevideo\.com/videoplayback[^\s"\'<>\\,\]]*',
+        r'https?://[^\s"\'<>\\,\]]+?\.(?:mp4|m3u8)(?:\?[^\s"\'<>\\,\]]*)?',
+        r'(?:file|src|source)\s*[:=]\s*["\'](https?://[^"\']+(?:\.(?:mp4|m3u8)|videoplayback|/api/file/)[^"\']*)["\']',
+    ]
+    for pattern in patterns:
+        matches = re.findall(pattern, unescaped, re.IGNORECASE)
+        for match in matches:
+            candidate = _normalize_url(match, base_url)
+            if candidate.startswith("http"):
+                return candidate
+    return None
+
 
 def _fetch_nonce_and_actions(soup):
     nonce_action = None
@@ -358,11 +479,15 @@ def _fetch_nonce_and_actions(soup):
     return nonce_action, mirror_action
 
 
-def _get_nonce(session, nonce_action):
+def _get_nonce(session, nonce_action, episode_url: str = ""):
     if not nonce_action:
         return None
     try:
-        resp = session.post(AJAX_URL, data={"action": nonce_action}, timeout=15)
+        headers = {
+            "Referer": episode_url or (BASE_URL + "/"),
+            "X-Requested-With": "XMLHttpRequest",
+        }
+        resp = session.post(AJAX_URL, data={"action": nonce_action}, headers=headers, timeout=15)
         if resp.status_code == 200:
             data = resp.json()
             return data.get("data", "")
@@ -371,81 +496,114 @@ def _get_nonce(session, nonce_action):
     return None
 
 
-def _resolve_mirror_ajax(session, mirror_action, nonce, mirror_data):
+def _resolve_mirror_ajax(session, mirror_action, nonce, mirror_data, episode_url: str = ""):
     if not mirror_action or not nonce:
         return None
     try:
+        headers = {
+            "Referer": episode_url or (BASE_URL + "/"),
+            "X-Requested-With": "XMLHttpRequest",
+        }
         post_data = {**mirror_data, "nonce": nonce, "action": mirror_action}
-        resp = session.post(AJAX_URL, data=post_data, timeout=15)
+        resp = session.post(AJAX_URL, data=post_data, headers=headers, timeout=15)
         if resp.status_code == 200:
             result = resp.json()
             html_b64 = result.get("data", "")
             if html_b64:
-                import base64
-                decoded = base64.b64decode(html_b64).decode()
+                decoded = base64.b64decode(html_b64).decode(errors="ignore")
                 s = BeautifulSoup(decoded, "html.parser")
                 iframe = s.select_one("iframe")
                 if iframe:
-                    return iframe.get("src", "")
+                    return _normalize_url(iframe.get("src", ""), BASE_URL) or None
     except Exception:
         pass
     return None
 
 
-def _resolve_desustream(embed_url):
-    if not embed_url:
-        return None
+def _resolve_embed(embed_url: str, referer: str = "", _depth: int = 0) -> tuple[str, str]:
+    normalized = _normalize_url(embed_url, BASE_URL)
+    default_referer = referer or (BASE_URL + "/")
+    if not normalized:
+        return "", default_referer
+
+    pdrain = _resolve_pixeldrain_url(normalized)
+    if pdrain:
+        return pdrain
+
+    if _is_direct_stream_url(normalized):
+        return normalized, default_referer
+
+    if _depth >= 2 or _is_unplayable_host(normalized):
+        return normalized, default_referer
+
     try:
         session = requests.Session()
         session.headers.update(HEADERS)
-        session.headers["Referer"] = BASE_URL + "/"
-        resp = session.get(embed_url, timeout=15)
+        session.headers["Referer"] = default_referer
+        resp = session.get(normalized, timeout=15, allow_redirects=True)
         if resp.status_code != 200:
-            return embed_url
+            return normalized, default_referer
+
+        final_page_url = _normalize_url(getattr(resp, "url", "") or normalized, BASE_URL) or normalized
+        embed_referer = _origin_referer(final_page_url, default_referer)
+
+        pdrain_redirect = _resolve_pixeldrain_url(final_page_url)
+        if pdrain_redirect:
+            return pdrain_redirect
+
+        if _is_direct_stream_url(final_page_url):
+            return final_page_url, embed_referer
+
+        direct = _extract_direct_url_from_html(resp.text, final_page_url)
+        if direct:
+            return direct, embed_referer
+
         soup = BeautifulSoup(resp.text, "html.parser")
-        source = soup.select_one("video source[src]")
-        if source:
-            src = source.get("src", "")
-            if src.startswith("http"):
-                return src
-        for tag in soup.find_all("video"):
-            src = tag.get("src", "")
-            if src.startswith("http"):
-                return src
-        for script in soup.find_all("script"):
-            txt = script.string or ""
-            urls = re.findall(r'https?://[^\s"\'<>]+\.(?:mp4|m3u8)(?:\?[^\s"\'<>]*)?', txt)
-            if urls:
-                return urls[0]
-        return embed_url
+        for iframe in soup.find_all("iframe"):
+            nested_src = _normalize_url(iframe.get("src", ""), final_page_url)
+            if not nested_src or nested_src == normalized or nested_src == final_page_url:
+                continue
+            if any(noise in nested_src.lower() for noise in IFRAME_NOISE_PATTERNS):
+                continue
+            return _resolve_embed(nested_src, referer=embed_referer, _depth=_depth + 1)
+
+        return normalized, default_referer
     except Exception:
-        return embed_url
+        return normalized, default_referer
 
 
-def _resolve_single_mirror(mirror_action, nonce, mirror_data, cookies=None):
+def _resolve_desustream(embed_url):
+    if not embed_url:
+        return None
+    resolved, _ = _resolve_embed(embed_url, referer=BASE_URL + "/")
+    return resolved or _normalize_url(embed_url, BASE_URL) or None
+
+
+def _resolve_single_mirror(mirror_action, nonce, mirror_data, cookies=None, episode_url: str = ""):
     worker_session = requests.Session()
     worker_session.headers.update(HEADERS)
     if cookies:
         worker_session.cookies.update(cookies)
 
-    embed_url = _resolve_mirror_ajax(worker_session, mirror_action, nonce, mirror_data)
+    embed_url = _resolve_mirror_ajax(worker_session, mirror_action, nonce, mirror_data, episode_url=episode_url)
     if not embed_url:
         return None
 
-    direct_url = None
-    if "desustream" in embed_url.lower():
-        direct_url = _resolve_desustream(embed_url)
+    embed_lower = embed_url.lower()
+    if any(dom in embed_lower for dom in EMBED_RESOLVE_DOMAINS):
+        final_url, stream_referer = _resolve_embed(embed_url, referer=episode_url or (BASE_URL + "/"))
+        return final_url or embed_url, embed_url, stream_referer
 
-    return direct_url or embed_url
+    return embed_url, embed_url, episode_url or (BASE_URL + "/")
 
 
 def get_video_urls(episode_url: str) -> list[dict]:
     """
     Ambil URL video streaming dari halaman episode.
     Flow: load page → extract mirror data → fetch nonce → resolve mirrors via AJAX (parallel)
-    → resolve desustream embed → direct video URL.
+    → resolve desustream/embed → direct video URL + referer.
 
-    Returns list of dict: {quality, url, source, mirror_name}
+    Returns list of dict: {quality, url, embed_url, referer, source, mirror_name}
     """
     try:
         session = requests.Session()
@@ -461,7 +619,7 @@ def get_video_urls(episode_url: str) -> list[dict]:
     seen_urls = set()
 
     nonce_action, mirror_action = _fetch_nonce_and_actions(soup)
-    nonce = _get_nonce(session, nonce_action)
+    nonce = _get_nonce(session, nonce_action, episode_url=episode_url)
 
     mirror_div = soup.select_one("div.mirrorstream")
     if mirror_div and nonce and mirror_action:
@@ -496,7 +654,7 @@ def get_video_urls(episode_url: str) -> list[dict]:
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
                 future_map = {
                     executor.submit(
-                        _resolve_single_mirror, mirror_action, nonce, mirror_data, cookies
+                        _resolve_single_mirror, mirror_action, nonce, mirror_data, cookies, episode_url
                     ): idx
                     for idx, _, _, mirror_data in tasks
                 }
@@ -508,22 +666,26 @@ def get_video_urls(episode_url: str) -> list[dict]:
                         resolved[idx] = None
 
             for idx, quality_label, mirror_name, _ in tasks:
-                final_url = resolved.get(idx)
+                item = resolved.get(idx)
+                if not item:
+                    continue
+                final_url, embed_url, stream_referer = item
                 if not final_url or final_url in seen_urls:
                     continue
                 seen_urls.add(final_url)
 
-                is_direct = final_url and (
-                    "googlevideo" in final_url
-                    or final_url.endswith(".mp4")
-                    or ".mp4?" in final_url
-                    or ".m3u8" in final_url
-                )
-                vid_source = "direct_stream" if is_direct else "embed_stream"
+                if _is_direct_stream_url(final_url):
+                    vid_source = "direct_stream"
+                elif _is_unplayable_host(final_url):
+                    vid_source = "download_link"
+                else:
+                    vid_source = "embed_stream"
 
                 videos.append({
                     "quality": quality_label,
                     "url": final_url,
+                    "embed_url": embed_url,
+                    "referer": stream_referer,
                     "source": vid_source,
                     "mirror_name": mirror_name,
                 })
@@ -533,13 +695,17 @@ def get_video_urls(episode_url: str) -> list[dict]:
         if pembed:
             iframe = pembed.select_one("iframe")
             if iframe:
-                src = iframe.get("src", "")
+                src = _normalize_url(iframe.get("src", ""), BASE_URL)
                 if src and src not in seen_urls:
-                    direct = _resolve_desustream(src) if "desustream" in src.lower() else src
+                    final_url, stream_referer = _resolve_embed(src, referer=episode_url)
+                    final_url = final_url or src
+                    vid_source = "direct_stream" if _is_direct_stream_url(final_url) else "embed_stream"
                     videos.append({
                         "quality": "STREAM",
-                        "url": direct or src,
-                        "source": "embed_stream",
+                        "url": final_url,
+                        "embed_url": src,
+                        "referer": stream_referer,
+                        "source": vid_source,
                         "mirror_name": "DesuStream Player",
                     })
 
@@ -547,13 +713,15 @@ def get_video_urls(episode_url: str) -> list[dict]:
 
 
 def resolve_stream_url(embed_url: str) -> str | None:
-    if not embed_url:
+    normalized = _normalize_url(embed_url, BASE_URL)
+    if not normalized:
         return None
-    if "googlevideo" in embed_url or ".mp4" in embed_url or ".m3u8" in embed_url:
-        return embed_url
-    if "desustream" in embed_url.lower():
-        return _resolve_desustream(embed_url) or embed_url
-    return embed_url
+    if _is_direct_stream_url(normalized):
+        return normalized
+    if any(dom in normalized.lower() for dom in EMBED_RESOLVE_DOMAINS):
+        resolved, _ = _resolve_embed(normalized, referer=BASE_URL + "/")
+        return resolved or normalized
+    return normalized
 
 
 def _parse_anime_info(soup: BeautifulSoup) -> dict:

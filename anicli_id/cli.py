@@ -289,7 +289,12 @@ def print_video_options(videos: list[dict]):
         quality = vid.get("quality", "unknown")
         mirror = vid.get("mirror_name", vid.get("source", "unknown"))
         is_direct = vid.get("source") == "direct_stream"
-        type_badge = "[green]DIRECT[/green]" if is_direct else "[dim]EMBED[/dim]"
+        if is_direct:
+            type_badge = "[green]DIRECT[/green]"
+        elif _is_unplayable_video(vid):
+            type_badge = "[yellow]DL-ONLY[/yellow]"
+        else:
+            type_badge = "[dim]EMBED[/dim]"
 
         if "STREAM" in quality.upper():
             quality = f"[bold green]{quality}[/bold green]"
@@ -306,33 +311,65 @@ def print_video_options(videos: list[dict]):
 
 
 
-def _pick_best_video(videos: list[dict], preferred_quality: str | None = None) -> int:
+UNPLAYABLE_HOST_DOMAINS = (
+    "mega.nz",
+    "megadrive",
+    "mediafire.com",
+    "acefile.co",
+    "gofile.io",
+    "zippyshare",
+    "kfiles",
+)
+
+
+def _is_unplayable_video(vid: dict) -> bool:
+    source = (vid.get("source") or "").lower()
+    if source in ("download_link", "page_fallback"):
+        return True
+    url_lower = (vid.get("url") or "").lower()
+    return any(domain in url_lower for domain in UNPLAYABLE_HOST_DOMAINS)
+
+
+def _rank_videos(videos: list[dict], preferred_quality: str | None = None) -> list[int]:
     """
-    Pilih indeks video terbaik untuk streaming berdasarkan preferensi kualitas.
-    Prioritas: direct_stream kualitas pilihan > direct lainnya > embed kualitas pilihan
+    Urutkan indeks video dari paling reliable & sesuai kualitas ke paling rendah.
+    Tier: direct_stream > embed playable > unplayable/download_link.
     """
     if not videos:
-        return 0
+        return []
 
     default_q = (preferred_quality or load_config().get("default_quality") or "720p").lower()
     base_order = ["720p", "480p", "1080p", "360p"]
     preferred = [default_q] + [q for q in base_order if q != default_q]
 
-    for q in preferred:
-        for i, v in enumerate(videos):
-            if q in v.get("quality", "").lower() and v.get("source") == "direct_stream":
-                return i
+    def _sort_key(idx: int) -> tuple[int, int, int]:
+        v = videos[idx]
+        if v.get("source") == "direct_stream" and not _is_unplayable_video(v):
+            tier = 0
+        elif not _is_unplayable_video(v):
+            tier = 1
+        else:
+            tier = 2
 
-    for i, v in enumerate(videos):
-        if v.get("source") == "direct_stream":
-            return i
+        q_lower = (v.get("quality") or "").lower()
+        q_rank = len(preferred)
+        for rank, q in enumerate(preferred):
+            if q in q_lower:
+                q_rank = rank
+                break
 
-    for q in preferred:
-        for i, v in enumerate(videos):
-            if q in v.get("quality", "").lower():
-                return i
+        return (tier, q_rank, idx)
 
-    return 0
+    return sorted(range(len(videos)), key=_sort_key)
+
+
+def _pick_best_video(videos: list[dict], preferred_quality: str | None = None) -> int:
+    """
+    Pilih indeks video terbaik untuk streaming berdasarkan preferensi kualitas.
+    Prioritas: direct_stream kualitas pilihan > direct lainnya > embed kualitas pilihan > download_link
+    """
+    ranked = _rank_videos(videos, preferred_quality=preferred_quality)
+    return ranked[0] if ranked else 0
 
 
 def _select_video_for_episode(videos: list[dict], preferred_vid: dict, vid_idx: int) -> dict | None:
@@ -955,8 +992,10 @@ def _episode_session_loop(
     direct_download = False
     show_list = initial_ep is None
 
-    def _fetch_videos(ep_item: dict) -> list[dict]:
+    def _fetch_videos(ep_item: dict, force_refresh: bool = False) -> list[dict]:
         ep_url = ep_item["url"]
+        if force_refresh:
+            video_cache.pop(ep_url, None)
         if ep_url in video_cache:
             return video_cache[ep_url]
         with console.status(f"[bold green] Mengambil link: Ep {ep_item['episode_num']}...[/bold green]"):
@@ -1070,7 +1109,8 @@ def _episode_session_loop(
 
             if action == "play":
                 first = selected_videos[0]
-                vid = first["videos"][vid_choice - 1]
+                chosen_idx = vid_choice - 1
+                vid = first["videos"][chosen_idx]
                 stream_url = resolve_stream_url(src, vid["url"])
 
                 ep_title = first["title"]
@@ -1080,17 +1120,42 @@ def _episode_session_loop(
                     record_watch(anime_title, anime_url, src, first["ep"]["episode_num"], len(episodes))
                 needs_ytdlp = vid.get("source") != "direct_stream"
 
-                ok = play_video(stream_url, quality=vid["quality"], title=play_title, use_ytdlp=needs_ytdlp, audio_url=vid.get("audio_url", ""))
+                ok = False
+                if stream_url:
+                    ok = play_video(
+                        stream_url,
+                        quality=vid["quality"],
+                        title=play_title,
+                        use_ytdlp=needs_ytdlp,
+                        audio_url=vid.get("audio_url", ""),
+                        referer=vid.get("referer", ""),
+                    )
                 if not ok:
-                    for alt in first["videos"]:
-                        if alt is vid:
+                    ranked_indices = _rank_videos(first["videos"], preferred_quality=preferred_quality)
+                    for alt_idx in ranked_indices:
+                        if alt_idx == chosen_idx:
                             continue
+                        alt = first["videos"][alt_idx]
                         alt_url = resolve_stream_url(src, alt["url"])
+                        if not alt_url:
+                            continue
+                        console.print(
+                            f"[yellow]  Mencoba mirror lain: {alt.get('mirror_name', 'Mirror')} "
+                            f"({alt.get('quality', '?')})...[/yellow]"
+                        )
                         alt_needs_ytdlp = alt.get("source") != "direct_stream"
-                        if play_video(alt_url, quality=alt["quality"], title=play_title, use_ytdlp=alt_needs_ytdlp, audio_url=alt.get("audio_url", "")):
+                        if play_video(
+                            alt_url,
+                            quality=alt["quality"],
+                            title=play_title,
+                            use_ytdlp=alt_needs_ytdlp,
+                            audio_url=alt.get("audio_url", ""),
+                            referer=alt.get("referer", ""),
+                        ):
                             ok = True
                             break
                 if not ok:
+                    video_cache.pop(first["ep"]["url"], None)
                     show_playback_help(anime_title)
 
                 if len(selected_videos) > 1:
@@ -1106,8 +1171,13 @@ def _episode_session_loop(
                     if not vid:
                         continue
                     stream_url = resolve_stream_url(src, vid["url"])
+                    if not stream_url:
+                        continue
                     needs_ytdlp = vid.get("source") != "direct_stream"
-                    video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp, vid.get("audio_url", "")))
+                    item = (stream_url, vid["quality"], ep_data["title"], needs_ytdlp, vid.get("audio_url", ""))
+                    if vid.get("referer"):
+                        item = (*item, vid["referer"])
+                    video_list.append(item)
 
                 if anime_url and selected_videos:
                     record_watch(anime_title, anime_url, src, selected_videos[-1]["ep"]["episode_num"], len(episodes))
@@ -1116,10 +1186,17 @@ def _episode_session_loop(
             elif action == "download":
                 ep_data = selected_videos[0]
                 vid = ep_data["videos"][vid_choice - 1]
+                stream_url = resolve_stream_url(src, vid["url"]) or vid["url"]
 
                 safe_filename = sanitize_filename(title_full)
                 output_path = f"./{safe_filename}.mp4"
-                download_video(vid["url"], output_path=output_path, title=title_full, quality=vid["quality"])
+                download_video(
+                    stream_url,
+                    output_path=output_path,
+                    title=title_full,
+                    quality=vid["quality"],
+                    referer=vid.get("referer", ""),
+                )
 
             elif action == "copy-url":
                 ep_data = selected_videos[0]
@@ -1147,6 +1224,7 @@ def _episode_session_loop(
             direct_ep = target_ep
             continue
         if nav == "mirror" and target_ep:
+            video_cache.pop(target_ep["url"], None)
             direct_ep = target_ep
             force_prompt = True
             continue
@@ -1171,8 +1249,13 @@ def _auto_play_remaining(remaining_videos: list, preferred_vid: dict, vid_idx: i
         if not vid:
             continue
         stream_url = resolve_stream_url(src, vid["url"])
+        if not stream_url:
+            continue
         needs_ytdlp = vid.get("source") != "direct_stream"
-        video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp, vid.get("audio_url", "")))
+        item = (stream_url, vid["quality"], ep_data["title"], needs_ytdlp, vid.get("audio_url", ""))
+        if vid.get("referer"):
+            item = (*item, vid["referer"])
+        video_list.append(item)
     
     if video_list:
         play_multiple(video_list, title_prefix=anime_title)
@@ -1226,8 +1309,13 @@ def flow_quick_play(
                 continue
             vid = videos[_pick_best_video(videos, preferred_quality=quality)]
             stream_url = resolve_stream_url(src, vid["url"])
+            if not stream_url:
+                continue
             needs_ytdlp = vid.get("source") != "direct_stream"
-            video_list.append((stream_url, vid["quality"], ep_title, needs_ytdlp, vid.get("audio_url", "")))
+            item = (stream_url, vid["quality"], ep_title, needs_ytdlp, vid.get("audio_url", ""))
+            if vid.get("referer"):
+                item = (*item, vid["referer"])
+            video_list.append(item)
             last_ep_num = ep_item["episode_num"]
 
         if not video_list:
@@ -1299,12 +1387,18 @@ def flow_download_only(anime_query: str, episode_num: int, quality: str = "720p"
         return
 
     vid = videos[_pick_best_video(videos, preferred_quality=quality)]
-    stream_url = resolve_stream_url(src, vid["url"])
+    stream_url = resolve_stream_url(src, vid["url"]) or vid["url"]
 
     title_full = f"{anime_title} - {ep_title}"
     safe_filename = sanitize_filename(title_full)
     output_path = f"./{safe_filename}.mp4"
-    download_video(stream_url, output_path=output_path, title=title_full, quality=vid["quality"])
+    download_video(
+        stream_url,
+        output_path=output_path,
+        title=title_full,
+        quality=vid["quality"],
+        referer=vid.get("referer", ""),
+    )
 
 
 def main():
