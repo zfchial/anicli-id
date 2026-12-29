@@ -3,6 +3,8 @@ CLI Interface untuk anicli-id v0.2.0
 Mendukung multi-source (Otakudesu, Anoboy) dan auto-play next episode!
 """
 
+from __future__ import annotations
+
 import sys
 import re
 from rich import box
@@ -13,8 +15,9 @@ from rich.prompt import Prompt, IntPrompt, Confirm
 from rich.columns import Columns
 from rich.text import Text
 
+from . import __version__
 from .sources import (
-    search_all,
+    search_by_source,
     get_ongoing_all,
     get_genre_list,
     get_anime_by_genre,
@@ -24,7 +27,14 @@ from .sources import (
     resolve_stream_url,
 )
 from .scrapers import list_sources
-from .player import play_video, play_multiple, download_video, check_mpv_installed, list_available_players
+from .player import (
+    play_video,
+    play_multiple,
+    download_video,
+    check_mpv_installed,
+    list_available_players,
+    sanitize_filename,
+)
 from .rpc import discord_rpc
 from .storage import load_config, save_config, load_history, record_watch
 from .updater import run_update, check_for_update
@@ -34,12 +44,11 @@ console = Console()
 
 BANNER_ART = (
     "[bold magenta] ▄▀█ █▄ █ █ █▀▀ █   █   █ █▀▄[/bold magenta]\n"
-    "[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v0.4.3[/dim]"
+    f"[bold cyan] █▀█ █ ▀█ █ █▄▄ █▄▄ █   █ █▄▀[/bold cyan]  [dim]v{__version__}[/dim]"
 )
 
 SOURCE_COLORS = {
     "otakudesu": "bright_blue",
-    "anoboy": "green",
     "samehadaku": "yellow",
     "muse_indonesia": "red",
 }
@@ -79,11 +88,6 @@ def print_banner():
                 padding=(0, 2),
             )
         )
-
-
-def print_system_info():
-    """Status sudah terintegrasi di print_banner()."""
-    return
 
 
 def print_search_results(results: list[dict], title: str | None = None):
@@ -302,34 +306,6 @@ def print_video_options(videos: list[dict]):
 
 
 
-def select_source() -> str | None:
-    sources = list_sources()
-    
-    console.print("\n[bold cyan]Sumber Streaming[/bold cyan]")
-    console.print("[dim]Pilih sumber untuk mencari judul anime[/dim]\n")
-    
-    for i, s in enumerate(sources, 1):
-        color = SOURCE_COLORS.get(s["id"], "cyan")
-        console.print(f"  [{color}]{i}[/{color}] [bold {color}]{s['name']}[/bold {color}] — [dim]{s['description']}[/dim]")
-    
-    console.print("  [yellow]A[/yellow] [bold]Semua sumber[/bold] — [dim]gabungkan hasil pencarian[/dim]")
-    console.print()
-    
-    choice = Prompt.ask("Pilihan", default="1")
-    
-    if choice.upper() == "A":
-        return "all"
-    
-    try:
-        idx = int(choice) - 1
-        if 0 <= idx < len(sources):
-            return sources[idx]["id"]
-    except ValueError:
-        pass
-    
-    return "all"
-
-
 def _pick_best_video(videos: list[dict], preferred_quality: str | None = None) -> int:
     """
     Pilih indeks video terbaik untuk streaming berdasarkan preferensi kualitas.
@@ -468,7 +444,6 @@ def flow_genre(
     """
     if standalone:
         print_banner()
-        print_system_info()
         if not check_mpv_installed():
             console.print("\n[bold red]  mpv tidak terinstall![/bold red]")
             console.print("[dim]Install: [cyan]sudo apt install mpv[/cyan][/dim]\n")
@@ -608,7 +583,6 @@ def flow_continue(standalone: bool = True) -> str:
     """
     if standalone:
         print_banner()
-        print_system_info()
         if not check_mpv_installed():
             console.print("\n[bold red]  mpv tidak terinstall![/bold red]")
             console.print("[dim]Install: [cyan]sudo apt install mpv[/cyan][/dim]\n")
@@ -671,7 +645,6 @@ def flow_ongoing(source_id: str = "otakudesu", limit: int = 20):
     Browse daftar anime ongoing / rilisan terbaru lalu lanjut ke flow pilih episode & play.
     """
     print_banner()
-    print_system_info()
 
     if not check_mpv_installed():
         console.print("\n[bold red]  mpv tidak terinstall![/bold red]")
@@ -698,7 +671,6 @@ def flow_search_and_play():
     Flow utama interaktif dengan Menu Utama berulang (Search / Ongoing / Lanjut Nonton / Pengaturan / Update).
     """
     print_banner()
-    print_system_info()
 
     if not check_mpv_installed():
         console.print("\n[bold red]  mpv tidak terinstall![/bold red]")
@@ -810,17 +782,7 @@ def flow_search_and_play():
 
         discord_rpc.set_searching(query)
         with console.status(f"[bold green] Mencari di {default_source}...[/bold green]"):
-            if default_source == "all":
-                results = search_all(query)
-            else:
-                from .scrapers import SOURCES
-                if default_source in SOURCES:
-                    module = SOURCES[default_source]["module"]
-                    results = module.search_anime(query)
-                    for r in results:
-                        r["source"] = default_source
-                else:
-                    results = search_all(query)
+            results = search_by_source(query, default_source)
 
         if not results:
             print_search_results(results)
@@ -984,6 +946,7 @@ def _episode_session_loop(
     allow_main_menu: bool = True,
     initial_ep: dict | None = None,
     quick_mode: bool = False,
+    preferred_quality: str | None = None,
 ) -> str:
     video_cache: dict[str, list[dict]] = {}
     ep_numbers = [ep["episode_num"] for ep in episodes]
@@ -1076,17 +1039,17 @@ def _episode_session_loop(
             last_ep_num = selected_videos[-1]["ep"]["episode_num"]
 
             if direct_download:
-                vid_choice = _pick_best_video(first_videos) + 1
+                vid_choice = _pick_best_video(first_videos, preferred_quality=preferred_quality) + 1
                 action = "download"
                 direct_download = False
             elif (quick_mode or auto_play_best) and mode == "1" and not force_prompt:
-                vid_choice = _pick_best_video(first_videos) + 1
+                vid_choice = _pick_best_video(first_videos, preferred_quality=preferred_quality) + 1
                 action = "play"
             else:
                 force_prompt = False
                 print_video_options(first_videos)
                 console.print()
-                default_video_idx = _pick_best_video(first_videos)
+                default_video_idx = _pick_best_video(first_videos, preferred_quality=preferred_quality)
                 vid_choice = IntPrompt.ask(
                     "Pilih sumber video",
                     default=default_video_idx + 1,
@@ -1124,7 +1087,7 @@ def _episode_session_loop(
                             continue
                         alt_url = resolve_stream_url(src, alt["url"])
                         alt_needs_ytdlp = alt.get("source") != "direct_stream"
-                        if play_video(alt_url, quality=alt["quality"], title=play_title, use_ytdlp=alt_needs_ytdlp):
+                        if play_video(alt_url, quality=alt["quality"], title=play_title, use_ytdlp=alt_needs_ytdlp, audio_url=alt.get("audio_url", "")):
                             ok = True
                             break
                 if not ok:
@@ -1144,7 +1107,7 @@ def _episode_session_loop(
                         continue
                     stream_url = resolve_stream_url(src, vid["url"])
                     needs_ytdlp = vid.get("source") != "direct_stream"
-                    video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp))
+                    video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp, vid.get("audio_url", "")))
 
                 if anime_url and selected_videos:
                     record_watch(anime_title, anime_url, src, selected_videos[-1]["ep"]["episode_num"], len(episodes))
@@ -1154,7 +1117,7 @@ def _episode_session_loop(
                 ep_data = selected_videos[0]
                 vid = ep_data["videos"][vid_choice - 1]
 
-                safe_filename = re.sub(r'[^\w\s\-_.()]', '', title_full).replace(' ', '_')
+                safe_filename = sanitize_filename(title_full)
                 output_path = f"./{safe_filename}.mp4"
                 download_video(vid["url"], output_path=output_path, title=title_full, quality=vid["quality"])
 
@@ -1209,25 +1172,21 @@ def _auto_play_remaining(remaining_videos: list, preferred_vid: dict, vid_idx: i
             continue
         stream_url = resolve_stream_url(src, vid["url"])
         needs_ytdlp = vid.get("source") != "direct_stream"
-        video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp))
+        video_list.append((stream_url, vid["quality"], ep_data["title"], needs_ytdlp, vid.get("audio_url", "")))
     
     if video_list:
         play_multiple(video_list, title_prefix=anime_title)
 
 
-def flow_quick_play(anime_query: str, episode_num: int | None = None, source_filter: str = "otakudesu"):
+def flow_quick_play(
+    anime_query: str,
+    episode_num: int | None = None,
+    source_filter: str = "otakudesu",
+    quality: str | None = None,
+    marathon: bool = False,
+):
     with console.status(f"[bold green] Mencari: {anime_query}...[/bold green]"):
-        if source_filter == "all":
-            results = search_all(anime_query)
-        else:
-            from .scrapers import SOURCES
-            if source_filter in SOURCES:
-                module = SOURCES[source_filter]["module"]
-                results = module.search_anime(anime_query)
-                for r in results:
-                    r["source"] = source_filter
-            else:
-                results = search_all(anime_query)
+        results = search_by_source(anime_query, source_filter)
 
     if not results:
         console.print(f"[red] Tidak ditemukan: '{anime_query}'[/red]")
@@ -1243,6 +1202,42 @@ def flow_quick_play(anime_query: str, episode_num: int | None = None, source_fil
 
     if not episodes:
         console.print("[red] Tidak ada episode.[/red]")
+        return
+
+    if marathon:
+        if episode_num is None:
+            ep_slice = episodes
+        else:
+            start_idx = next((i for i, e in enumerate(episodes) if e["episode_num"] == episode_num), None)
+            if start_idx is None:
+                console.print(f"[red] Episode {episode_num} tidak ditemukan.[/red]")
+                console.print(f"[dim]Tersedia: Ep {episodes[0]['episode_num']} - {episodes[-1]['episode_num']}[/dim]")
+                return
+            ep_slice = episodes[start_idx:]
+
+        video_list = []
+        last_ep_num = None
+        for ep_item in ep_slice:
+            ep_title = re.sub(r'\s*Subtitle\s*Indonesia', '', ep_item['title'], flags=re.IGNORECASE).strip()
+            with console.status(f"[bold green] Mengambil link: Ep {ep_item['episode_num']}...[/bold green]"):
+                videos = get_video_urls(src, ep_item["url"])
+            if not videos:
+                console.print(f"[yellow] Skip Ep {ep_item['episode_num']} (tidak ada link video).[/yellow]")
+                continue
+            vid = videos[_pick_best_video(videos, preferred_quality=quality)]
+            stream_url = resolve_stream_url(src, vid["url"])
+            needs_ytdlp = vid.get("source") != "direct_stream"
+            video_list.append((stream_url, vid["quality"], ep_title, needs_ytdlp, vid.get("audio_url", "")))
+            last_ep_num = ep_item["episode_num"]
+
+        if not video_list:
+            console.print("[red] Gagal mendapatkan link video.[/red]")
+            return
+
+        if last_ep_num is not None:
+            discord_rpc.set_watching(anime_title, ep_slice[0]["episode_num"], src)
+            record_watch(anime_title, selected["url"], src, last_ep_num, len(episodes))
+        play_multiple(video_list, title_prefix=anime_title)
         return
 
     if episode_num is None:
@@ -1263,22 +1258,13 @@ def flow_quick_play(anime_query: str, episode_num: int | None = None, source_fil
         allow_main_menu=False,
         initial_ep=ep,
         quick_mode=True,
+        preferred_quality=quality,
     )
 
 
 def flow_download_only(anime_query: str, episode_num: int, quality: str = "720p", source_filter: str = "otakudesu"):
     with console.status(f"[bold green] Mencari: {anime_query}...[/bold green]"):
-        if source_filter == "all":
-            results = search_all(anime_query)
-        else:
-            from .scrapers import SOURCES
-            if source_filter in SOURCES:
-                module = SOURCES[source_filter]["module"]
-                results = module.search_anime(anime_query)
-                for r in results:
-                    r["source"] = source_filter
-            else:
-                results = search_all(anime_query)
+        results = search_by_source(anime_query, source_filter)
 
     if not results:
         console.print(f"[red] Tidak ditemukan: '{anime_query}'[/red]")
@@ -1312,24 +1298,13 @@ def flow_download_only(anime_query: str, episode_num: int, quality: str = "720p"
         console.print("[red] Tidak ada link video.[/red]")
         return
 
-    vid = None
-    q_lower = quality.lower()
-    for v in videos:
-        if q_lower in v.get("quality", "").lower() and v.get("source") == "download_mirror":
-            vid = v
-            break
-    if not vid:
-        for v in videos:
-            if v.get("source") == "download_mirror":
-                vid = v
-                break
-    if not vid:
-        vid = videos[0]
+    vid = videos[_pick_best_video(videos, preferred_quality=quality)]
+    stream_url = resolve_stream_url(src, vid["url"])
 
     title_full = f"{anime_title} - {ep_title}"
-    safe_filename = re.sub(r'[^\w\s\-_.()]', '', title_full).replace(' ', '_')
+    safe_filename = sanitize_filename(title_full)
     output_path = f"./{safe_filename}.mp4"
-    download_video(vid["url"], output_path=output_path, title=title_full, quality=vid["quality"])
+    download_video(stream_url, output_path=output_path, title=title_full, quality=vid["quality"])
 
 
 def main():

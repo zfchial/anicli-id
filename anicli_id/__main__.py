@@ -6,6 +6,7 @@ Multi-source + Auto-play next episode!
 import sys
 import argparse
 
+from . import __version__
 from .cli import flow_search_and_play, flow_ongoing, flow_genre, flow_continue, flow_quick_play, flow_download_only, console
 from .scrapers import list_sources
 from .rpc import discord_rpc
@@ -14,7 +15,6 @@ from .troubleshooter import handle_error, run_doctor
 
 
 def main():
-    discord_rpc.connect()
     sources_info = "\n".join(
         f"  {s['id']:12s} — {s['name']:12s} {s['description']}"
         for s in list_sources()
@@ -29,9 +29,9 @@ def main():
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            f"\n[bold cyan]Source Tersedia:[/bold cyan]\n"
+            f"\nSource Tersedia:\n"
             f"{sources_info}\n"
-            f"\n[bold cyan]Contoh:[/bold cyan]\n"
+            f"\nContoh:\n"
             f"  %(prog)s                          # Mode interaktif (search / ongoing / riwayat)\n"
             f"  %(prog)s -o                       # Browse anime ongoing terbaru\n"
             f"  %(prog)s -g                       # Browse anime berdasarkan genre\n"
@@ -123,7 +123,7 @@ def main():
     parser.add_argument(
         "-v", "--version",
         action="version",
-        version="%(prog)s v0.4.3 —  Anime Sub Indo Multi-Source",
+        version=f"%(prog)s v{__version__} — Anime Sub Indo Multi-Source",
     )
 
     args = parser.parse_args()
@@ -136,10 +136,13 @@ def main():
             ok = run_update()
             sys.exit(0 if ok else 1)
         elif args.continue_watch:
+            discord_rpc.connect()
             flow_continue(standalone=True)
         elif args.ongoing:
+            discord_rpc.connect()
             flow_ongoing(args.source)
         elif args.genre is not None:
+            discord_rpc.connect()
             flow_genre(genre_query=args.genre or None, source_id=args.source, standalone=True)
         elif args.query:
             if args.download:
@@ -147,10 +150,13 @@ def main():
                     console.print("[red] Download mode perlu nomor episode (-e / --episode)[/red]")
                     console.print("[dim]Contoh: anicli-id \"frieren\" -d -e 10[/dim]\n")
                     sys.exit(1)
+                discord_rpc.connect()
                 flow_download_only(args.query, args.episode, args.quality, args.source)
             else:
-                flow_quick_play(args.query, args.episode, args.source)
+                discord_rpc.connect()
+                flow_quick_play(args.query, args.episode, args.source, quality=args.quality, marathon=args.marathon)
         else:
+            discord_rpc.connect()
             flow_search_and_play()
     except KeyboardInterrupt:
         console.print("\n[dim]Dihentikan oleh pengguna.[/dim]")

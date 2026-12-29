@@ -19,6 +19,8 @@ Struktur HTML Otakudesu (terbaru):
     - <i> = file size
 """
 
+from __future__ import annotations
+
 import base64
 import json
 import re
@@ -71,13 +73,16 @@ def search_anime(query: str, limit: int = 12) -> list[dict]:
     
     Hanya mengembalikan hasil anime (URL /anime/), bukan episode (/episode/).
     """
-    url = f"{BASE_URL}/?s={query}&s_type=all"
-    
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=15)
+        resp = requests.get(
+            f"{BASE_URL}/",
+            params={"s": query, "s_type": "all"},
+            headers=HEADERS,
+            timeout=15,
+        )
         resp.raise_for_status()
     except requests.RequestException as e:
-        print(f"[ERROR] Gagal mengakses {url}: {e}")
+        print(f"[ERROR] Gagal mengakses {BASE_URL}/: {e}")
         return []
 
     soup = BeautifulSoup(resp.text, "html.parser")

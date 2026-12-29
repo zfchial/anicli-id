@@ -7,6 +7,8 @@ Catatan: Samehadaku menggunakan Cloudflare + JS protection.
 - Video player di-load via JS — gunakan mpv+yt-dlp untuk streaming
 """
 
+from __future__ import annotations
+
 import re
 import requests
 from bs4 import BeautifulSoup
@@ -21,9 +23,9 @@ HEADERS = {
 }
 
 
-def _fetch(url: str, timeout: int = 15) -> BeautifulSoup | None:
+def _fetch(url: str, timeout: int = 15, params: dict | None = None) -> BeautifulSoup | None:
     try:
-        resp = requests.get(url, headers=HEADERS, timeout=timeout)
+        resp = requests.get(url, headers=HEADERS, params=params, timeout=timeout)
         resp.raise_for_status()
         return BeautifulSoup(resp.text, "html.parser")
     except requests.RequestException as e:
@@ -37,8 +39,7 @@ def search_anime(query: str, limit: int = 12) -> list[dict]:
     URL pattern: /anime/slug/
     Returns list of dict: {title, url, status, genres, rating, source}
     """
-    url = f"{BASE_URL}/?s={query}"
-    soup = _fetch(url)
+    soup = _fetch(f"{BASE_URL}/", params={"s": query})
     if not soup:
         return []
 
@@ -64,9 +65,6 @@ def search_anime(query: str, limit: int = 12) -> list[dict]:
 
         status_el = article.select_one(".status")
         status = status_el.get_text(strip=True) if status_el else ""
-
-        type_el = article.select_one(".typez")
-        anime_type = type_el.get_text(strip=True) if type_el else ""
 
         rating = ""
 

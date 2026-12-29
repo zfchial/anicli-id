@@ -3,6 +3,8 @@ Sources abstraction layer — unified API untuk semua source anime.
 CLI cukup panggil satu fungsi, semua source akan dipanggil otomatis.
 """
 
+from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from .scrapers import SOURCES, list_sources
 
@@ -12,7 +14,7 @@ def search_all(query: str, limit: int = 20) -> list[dict]:
     Cari anime di SEMUA source yang tersedia.
     Returns list of dict: {title, url, status, rating, genres, image, source}
     
-    Source ditandai di field 'source' (otakudesu / anoboy).
+    Source ditandai di field 'source' (otakudesu / samehadaku / muse_indonesia).
     Hasil diurutkan: source mana yang duluan return.
     """
     all_results = []
@@ -42,6 +44,23 @@ def _search_source(source_id: str, source_info: dict, query: str, limit: int) ->
             if "source" not in r or not r["source"]:
                 r["source"] = source_id
         
+        return results
+    except Exception:
+        return []
+
+
+def search_by_source(query: str, source_id: str = "otakudesu", limit: int = 20) -> list[dict]:
+    """
+    Cari anime di satu source tertentu, atau semua source jika source_id == "all".
+    Returns list of dict: {title, url, status, rating, genres, image, source}
+    """
+    if source_id == "all" or source_id not in SOURCES:
+        return search_all(query, limit=limit)
+    try:
+        results = SOURCES[source_id]["module"].search_anime(query, limit=limit)
+        for r in results:
+            if "source" not in r or not r["source"]:
+                r["source"] = source_id
         return results
     except Exception:
         return []

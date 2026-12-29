@@ -4,6 +4,8 @@ Update checker & self-updater untuk anicli-id.
 - Mendukung update untuk instalasi git clone, folder ZIP, maupun pip/pipx.
 """
 
+from __future__ import annotations
+
 import json
 import re
 import shutil
@@ -101,7 +103,12 @@ def _update_via_zip(root: Path) -> bool:
     try:
         with tempfile.TemporaryDirectory() as tmpdir:
             zip_path = Path(tmpdir) / "anicli-id.zip"
-            urllib.request.urlretrieve(REPO_ZIP_URL, zip_path)
+            req = urllib.request.Request(
+                REPO_ZIP_URL,
+                headers={"User-Agent": f"anicli-id/{__version__}"},
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp, open(zip_path, "wb") as out_f:
+                shutil.copyfileobj(resp, out_f)
 
             if (root / "pyproject.toml").exists():
                 extract_dir = Path(tmpdir) / "src"
@@ -153,6 +160,18 @@ def run_update() -> bool:
 
     if (root / ".git").exists() and git_bin:
         print(f"Mengupdate dari git ({root})...")
+        status = subprocess.run(
+            [git_bin, "-C", str(root), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+        )
+        if status.returncode == 0 and status.stdout.strip():
+            print(
+                "[PERINGATAN] Terdapat perubahan lokal yang belum di-commit. "
+                "Update dibatalkan agar perubahan lokal tidak hilang."
+            )
+            print("Silakan commit atau stash perubahan lokal terlebih dahulu, lalu coba update lagi.")
+            return False
         fetch = subprocess.run([git_bin, "-C", str(root), "fetch", "origin", "main", "--depth", "1"])
         if fetch.returncode == 0:
             reset = subprocess.run([git_bin, "-C", str(root), "reset", "--hard", "origin/main"])

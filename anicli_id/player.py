@@ -3,6 +3,8 @@ Player module — handle streaming & download video
 Supports: mpv (direct), mpv + yt-dlp (for protected streams), download via yt-dlp/curl/wget
 """
 
+from __future__ import annotations
+
 import subprocess
 import shutil
 import sys
@@ -73,7 +75,7 @@ def play_video(url: str, quality: str = "", title: str = "", use_ytdlp: bool = T
 def play_multiple(video_list: list[tuple], title_prefix: str = "") -> bool:
     """
     Putar MULTIPLE video berurutan (auto-play mode).
-    video_list: list of (url, quality, title, use_ytdlp)
+    video_list: list of (url, quality, title, use_ytdlp[, audio_url])
     Setelah satu video selesai, langsung play video berikutnya.
     Pengguna bisa menekan Ctrl+C untuk stop auto-play.
     """
@@ -87,12 +89,13 @@ def play_multiple(video_list: list[tuple], title_prefix: str = "") -> bool:
         quality = item[1]
         title = item[2]
         use_ytdlp = item[3] if len(item) > 3 else True
+        audio_url = item[4] if len(item) > 4 else ""
         
         full_title = f"{title_prefix} - {title}" if title_prefix else title
         console.print(f"\n[cyan]  [{i}/{total}] {full_title}[/cyan]")
         
         try:
-            success = play_video(url, quality=quality, title=full_title, use_ytdlp=use_ytdlp)
+            success = play_video(url, quality=quality, title=full_title, use_ytdlp=use_ytdlp, audio_url=audio_url)
             if not success:
                 console.print(f"[yellow]  Gagal memutar episode {i}. Skip ke berikutnya...[/yellow]")
         except KeyboardInterrupt:
@@ -186,7 +189,7 @@ def download_video(url: str, output_path: str | None = None, title: str = "", qu
     Returns True jika berhasil.
     """
     if not output_path:
-        safe_title = _sanitize_filename(title or "anime_episode")
+        safe_title = sanitize_filename(title or "anime_episode")
         output_path = f"./{safe_title}.mp4"
 
     if check_ytdlp_installed():
@@ -241,10 +244,11 @@ def _download_curl(url: str, output_path: str) -> bool:
         "-L",           # Follow redirects
         "-o", output_path,
         "-H", "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-        "-H", "Referer: https://otakudesu.host/",
         "--progress-bar",
-        url,
     ]
+    if "otakudesu" in url or "desustream" in url:
+        cmd.extend(["-H", "Referer: https://otakudesu.host/"])
+    cmd.append(url)
 
     print(f"\n Mendownload (curl): {output_path}")
 
@@ -261,9 +265,10 @@ def _download_wget(url: str, output_path: str) -> bool:
         "wget",
         "-O", output_path,
         "--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36",
-        "--referer=https://otakudesu.host/",
-        url,
     ]
+    if "otakudesu" in url or "desustream" in url:
+        cmd.append("--referer=https://otakudesu.host/")
+    cmd.append(url)
 
     print(f"\n Mendownload (wget): {output_path}")
 
@@ -275,13 +280,16 @@ def _download_wget(url: str, output_path: str) -> bool:
         return False
 
 
-def _sanitize_filename(name: str) -> str:
+def sanitize_filename(name: str) -> str:
     import re
     name = re.sub(r'[^\w\s\-_.()\[\]]', '', name)
     name = name.replace(' ', '_')
     if len(name) > 200:
         name = name[:200]
     return name.strip('_') or "anime"
+
+
+_sanitize_filename = sanitize_filename
 
 
 def list_available_players() -> dict:

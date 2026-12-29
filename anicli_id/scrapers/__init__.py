@@ -1,7 +1,6 @@
 """
 Scrapers package — semua source anime yang didukung.
-Saat ini: Otakudesu, Samehadaku
-Anoboy: disabled (domain mati)
+Saat ini: Otakudesu, Samehadaku, Muse Indonesia
 """
 
 from . import otakudesu

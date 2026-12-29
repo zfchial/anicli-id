@@ -4,6 +4,8 @@ Mendiagnosis error umum (jaringan, domain, mpv/yt-dlp, dependency, bug kode)
 dan menampilkan langkah perbaikan + panduan lapor ke GitHub Issues.
 """
 
+from __future__ import annotations
+
 import os
 import platform
 import shutil
@@ -185,7 +187,6 @@ def handle_error(exc: BaseException, context: str = "") -> None:
         lines.append(f"  [cyan]{i}.[/cyan] {step}")
 
     if diag["is_code_bug"]:
-        issue_url = _build_issue_link(exc, context=context)
         lines.extend([
             "",
             "[bold yellow]Lapor ke GitHub:[/bold yellow]",
